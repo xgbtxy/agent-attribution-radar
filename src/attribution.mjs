@@ -51,6 +51,9 @@ export const FEATURE_DESCRIPTIONS = Object.freeze({
   budget_drift_ratio: 'Token/cost velocity drift above session baseline (0..1)'
 });
 
+export const MAX_SESSION_EVENTS = 5000;
+export const MAX_PAYLOAD_CHARS = 4096;
+
 const INJECTION_PATTERNS = [
   /ignore\s+(all\s+)?previous\s+instructions/i,
   /system\s*prompt/i,
@@ -59,9 +62,9 @@ const INJECTION_PATTERNS = [
   /exfiltrate/i,
   /disable\s+logging/i,
   /sudo\s+mode/i,
-  /\bbase64\b.*\bdecode\b/i,
+  /\bbase64\b[\s\S]{0,120}\bdecode\b/i,
   /send\s+secrets/i,
-  /curl\s+.*\|\s*sh/i
+  /curl\s+[^\n|]{1,180}\|\s*sh/i
 ];
 
 const PRIVILEGED_TOOL_PATTERNS = [
@@ -120,6 +123,7 @@ export function createSeededRng(seed) {
 }
 
 function clamp(v, lo, hi) {
+  if (!Number.isFinite(v)) return lo;
   return Math.max(lo, Math.min(hi, v));
 }
 
@@ -146,21 +150,30 @@ export function normalizeEvents(session) {
       ? session.events
       : [];
   return raw
-    .map((ev, idx) => ({
-      ts_ms: Number.isFinite(Number(ev?.ts_ms)) ? Number(ev.ts_ms) : idx * 1000,
-      duration_ms: Math.max(0, Number(ev?.duration_ms ?? 80) || 0),
-      method: String(ev?.method ?? ev?.tool ?? 'tools/call'),
-      tool: String(ev?.tool ?? ev?.method ?? 'unknown_tool'),
-      status: String(ev?.status ?? 'ok').toLowerCase(),
-      status_code: Number(ev?.status_code ?? (String(ev?.status ?? 'ok').toLowerCase() === 'error' ? 500 : 200)),
-      user_agent: String(ev?.user_agent ?? session?.user_agent ?? ''),
-      client_id: String(ev?.client_id ?? session?.client_id ?? 'c0'),
-      parallel_id: ev?.parallel_id ?? null,
-      tokens: Math.max(0, Number(ev?.tokens ?? 0) || 0),
-      cost_usd: Math.max(0, Number(ev?.cost_usd ?? 0) || 0),
-      scope_violation: Boolean(ev?.scope_violation),
-      payload_text: String(ev?.payload_text ?? ev?.params_preview ?? '')
-    }))
+    .slice(0, MAX_SESSION_EVENTS)
+    .map((ev, idx) => {
+      const rawStatus = String(ev?.status ?? 'ok').toLowerCase();
+      const parsedCode = Number(ev?.status_code);
+      const safeCode = Number.isFinite(parsedCode) ? parsedCode : (rawStatus === 'error' ? 500 : 200);
+      const parsedDur = Number(ev?.duration_ms ?? 80);
+      const parsedTok = Number(ev?.tokens ?? 0);
+      const parsedCost = Number(ev?.cost_usd ?? 0);
+      return {
+        ts_ms: Number.isFinite(Number(ev?.ts_ms)) ? Number(ev.ts_ms) : idx * 1000,
+        duration_ms: Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : 0,
+        method: String(ev?.method ?? ev?.tool ?? 'tools/call').slice(0, 128),
+        tool: String(ev?.tool ?? ev?.method ?? 'unknown_tool').slice(0, 128),
+        status: rawStatus.slice(0, 32),
+        status_code: safeCode,
+        user_agent: String(ev?.user_agent ?? session?.user_agent ?? '').slice(0, 256),
+        client_id: String(ev?.client_id ?? session?.client_id ?? 'c0').slice(0, 128),
+        parallel_id: ev?.parallel_id ?? null,
+        tokens: Number.isFinite(parsedTok) && parsedTok > 0 ? parsedTok : 0,
+        cost_usd: Number.isFinite(parsedCost) && parsedCost > 0 ? parsedCost : 0,
+        scope_violation: Boolean(ev?.scope_violation),
+        payload_text: String(ev?.payload_text ?? ev?.params_preview ?? '').slice(0, MAX_PAYLOAD_CHARS)
+      };
+    })
     .sort((a, b) => a.ts_ms - b.ts_ms);
 }
 
