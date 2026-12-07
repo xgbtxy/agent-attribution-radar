@@ -40,7 +40,7 @@ cd agent-attribution-radar
 # 1. Regenerate docs/data/benchmark.json (zero-leakage protocol)
 node scripts/run-benchmark.mjs
 
-# 2. Run all 23 unit, adversarial, SHAP identity, and MCP stdio tests
+# 2. Run all 32 unit, adversarial, SHAP identity, security, browser-parity, and MCP stdio tests
 node --test tests/attribution.test.mjs
 
 # 3. Start the 4-tool zero-dependency MCP stdio server

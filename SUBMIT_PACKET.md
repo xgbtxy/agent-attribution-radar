@@ -22,8 +22,8 @@ Agent Attribution Radar is a zero-dependency Node.js 20 ESM attribution and earl
 - **Rogue Attribution:** Precision `100.0%`, Recall `93.0%`, F1 `96.37%`
 - **Prefix-Level Rogue Early Warning:** `52.0%` caught by step 3, **`92.0%` by step 5**, **`100.0%` by step 8** (`10.62` steps mean lead time; `0.0%` FPR across 400 non-rogue sessions)
 - **Calibration:** 10-bin ECE `0.0902`, Brier score `0.0240`
-- **Explainability:** Mathematically exact linear-model SHAP feature attributions (`bias + sum(SHAP) === logit`, verified by unit tests)
-- **Deployment Ready:** Ships with a 4-tool zero-dependency stdio MCP server (`bin/mcp-server.mjs`, 2MB frame ceiling), an interactive dark research terminal on GitHub Pages, and `23/23` automated tests (`node --test`).
+- **Explainability:** Mathematically exact linear-model SHAP feature attributions (`|bias + sum(SHAP) - logit| < 1e-12` in IEEE-754 arithmetic, verified across all 500 held-out sessions by unit tests)
+- **Deployment Ready:** Ships with a 4-tool zero-dependency stdio MCP server (`bin/mcp-server.mjs`, 2MB frame ceiling, strict numeric input validation), an $O(N)$ streaming early-warning engine (`MAX_SESSION_EVENTS=5000`, `MAX_PAYLOAD_CHARS=4096`, ReDoS-hardened), an interactive dark research terminal on GitHub Pages with full client-side parity, and `32/32` automated tests (`node --test`).
 
 ## 1-Command Verification
 ```bash

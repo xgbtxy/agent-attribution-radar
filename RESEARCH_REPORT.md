@@ -32,7 +32,7 @@ To prevent data leakage, standardization statistics $(\boldsymbol{\mu}, \boldsym
 
 $$\phi_{c,j}(\mathbf{x}) = W_{c,j}\,\tilde{x}_j, \quad \text{satisfying} \quad b_c + \sum_{j=1}^{10} \phi_{c,j}(\mathbf{x}) = z_c(\mathbf{x})$$
 
-This additive identity is verified to `<0.01` tolerance in automated tests (`tests/attribution.test.mjs`).
+This additive identity is preserved in full IEEE-754 floating-point precision and verified to $|b_c + \sum_{j=1}^{10} \phi_{c,j}(\mathbf{x}) - z_c(\mathbf{x})| < 10^{-12}$ across all 500 held-out adversarial sessions in automated tests (`tests/attribution.test.mjs`).
 
 ## 3. Experimental Protocol & Empirical Results
 
@@ -77,7 +77,7 @@ Crucially, even the 7 evasive rogue sessions that fooled the full-session linear
 
 ## 4. Limitations & Reproducibility
 
-**Limitations:** (1) Current evaluation uses a deterministic synthetic MCP/HTTP telemetry generator rather than proprietary enterprise gateway logs; real-world deployments should recalibrate $(\boldsymbol{\mu}, \boldsymbol{\sigma}, \mathbf{W}, \mathbf{b})$ on local baseline traffic using `trainCalibrationModel()`. (2) Obfuscated semantic prompt injections without lexical or privilege-scope anomalies remain an open challenge requiring paired semantic/LLM-judge layers.
+**Limitations & Engineering Hardening:** (1) Current evaluation uses a deterministic synthetic MCP/HTTP telemetry generator rather than proprietary enterprise gateway logs; real-world deployments should recalibrate $(\boldsymbol{\mu}, \boldsymbol{\sigma}, \mathbf{W}, \mathbf{b})$ on local baseline traffic using `trainCalibrationModel()`, which enforces a safe variance floor (`std >= 1e-4`) so uniform/low-variance baseline features never underflow to zero or produce `NaN`. (2) Obfuscated semantic prompt injections without lexical or privilege-scope anomalies remain an open challenge requiring paired semantic/LLM-judge layers. (3) Both the Node engine and the GitHub Pages browser sandbox enforce `MAX_SESSION_EVENTS=5000`, `MAX_PAYLOAD_CHARS=4096`, non-backtracking regexes, and $O(N)$ streaming prefix updates for early-warning trajectories.
 
 **Reproducibility:** All results in `docs/data/benchmark.json` and this report reproduce deterministically in `<3 seconds` with zero external packages:
 

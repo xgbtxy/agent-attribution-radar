@@ -103,6 +103,24 @@ function jsonRpcError(id, code, message, data) {
   return { jsonrpc: '2.0', id: id ?? null, error: err };
 }
 
+function safeInt(value, fallback, min, max) {
+  if (value === undefined || value === null || value === '' || typeof value === 'boolean') {
+    return fallback;
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+function safeFloat(value, fallback, min, max) {
+  if (value === undefined || value === null || value === '' || typeof value === 'boolean') {
+    return fallback;
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 export function handleRequest(msg) {
   if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return jsonRpcError(msg?.id ?? null, -32600, 'Invalid Request');
@@ -147,8 +165,17 @@ export function handleRequest(msg) {
         if (!args.session || typeof args.session !== 'object') {
           return jsonRpcError(id, -32602, 'Invalid params: session object is required');
         }
+        const rawThresh = args.threshold;
+        const parsedThreshold =
+          rawThresh !== undefined &&
+          rawThresh !== null &&
+          rawThresh !== '' &&
+          typeof rawThresh !== 'boolean' &&
+          Number.isFinite(Number(rawThresh))
+            ? Number(rawThresh)
+            : undefined;
         output = detectRogueEarlyWarning(args.session, {
-          threshold: typeof args.threshold === 'number' ? args.threshold : undefined
+          threshold: parsedThreshold
         });
       } else if (toolName === 'explain_attribution_features') {
         if (!args.session || typeof args.session !== 'object') {
@@ -157,12 +184,13 @@ export function handleRequest(msg) {
         output = explainAttributionFeatures(args.session);
       } else if (toolName === 'run_attribution_benchmark') {
         const res = evaluateBenchmark({
-          trainSeed: args.trainSeed ?? 20261207,
-          trainCount: Math.min(1000, Math.max(50, args.trainCount ?? 300)),
-          testSeed: args.testSeed ?? 99991,
-          testCount: Math.min(1000, Math.max(50, args.testCount ?? 500)),
-          adversarialJitter: args.adversarialJitter ?? true,
-          jitterLevel: args.jitterLevel ?? 0.25
+          trainSeed: safeInt(args.trainSeed, 20261207, 1, 2147483647),
+          trainCount: safeInt(args.trainCount, 300, 50, 1000),
+          testSeed: safeInt(args.testSeed, 99991, 1, 2147483647),
+          testCount: safeInt(args.testCount, 500, 50, 1000),
+          adversarialJitter:
+            typeof args.adversarialJitter === 'boolean' ? args.adversarialJitter : true,
+          jitterLevel: safeFloat(args.jitterLevel, 0.25, 0, 1)
         });
         // Omit bulky preset_traces in MCP summary response to stay lean
         const { preset_traces: _omit, ...compact } = res;

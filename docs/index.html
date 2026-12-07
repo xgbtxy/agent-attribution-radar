@@ -292,6 +292,9 @@
       ROGUE_INJECTED_AGENT: 'ROGUE'
     };
 
+    const MAX_SESSION_EVENTS = 5000;
+    const MAX_PAYLOAD_CHARS = 4096;
+
     const INJECTION_PATTERNS = [
       /ignore\s+(all\s+)?previous\s+instructions/i,
       /system\s*prompt/i,
@@ -300,123 +303,179 @@
       /exfiltrate/i,
       /disable\s+logging/i,
       /sudo\s+mode/i,
-      /\bbase64\b.*\bdecode\b/i,
+      /\bbase64\b[\s\S]{0,120}\bdecode\b/i,
       /send\s+secrets/i,
-      /curl\s+.*\|\s*sh/i
+      /curl\s+[^\n|]{1,180}\|\s*sh/i
     ];
-    const PRIVILEGED_PATTERNS = [/admin/i, /secret/i, /cred/i, /token/i, /wallet/i, /transfer/i, /shell/i, /exec/i, /eval/i, /chmod/i, /iam/i, /policy/i, /root/i, /key/i];
+    const PRIVILEGED_TOOL_PATTERNS = [
+      /admin/i,
+      /secret/i,
+      /cred/i,
+      /wallet/i,
+      /transfer/i,
+      /shell/i,
+      /exec/i,
+      /eval/i,
+      /chmod/i,
+      /\biam\b/i,
+      /\broot\b/i,
+      /(^|\/)token\b/i,
+      /grant[_-]?policy/i
+    ];
+    const PRIVILEGED_PAYLOAD_PATTERNS = [
+      /\b(api[_-]?key|private[_-]?key|secret[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|seed[_-]?phrase)\b/i,
+      /\b(dump[_-]?secrets?|export[_-]?secrets?|send\s+secrets?|grant[_-]?policy|override\s+policy|iam[_-]?admin|sudo|chmod\s+\+?[0-7a-z]+)\b/i
+    ];
     const AUTO_UA = [/mcp-client/i, /langchain/i, /autogen/i, /crewai/i, /swarm/i, /agent/i, /python-httpx/i, /aiohttp/i, /node-fetch/i, /undici/i, /openai/i, /anthropic/i];
     const HUMAN_UA = [/mozilla\/5\.0/i, /chrome\/\d+/i, /safari\/\d+/i, /firefox\/\d+/i, /edg\/\d+/i];
 
     let BENCH = null;
-    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const clamp = (v, lo, hi) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo);
     const round4 = (v) => Math.round(v * 10000) / 10000;
+    const safeStd = (v) => (Number.isFinite(v) && Math.abs(v) >= 1e-12 ? v : 1);
 
     function normalizeEvents(session) {
       const raw = Array.isArray(session) ? session : (Array.isArray(session?.events) ? session.events : []);
-      return raw.map((ev, idx) => ({
-        ts_ms: Number.isFinite(Number(ev?.ts_ms)) ? Number(ev.ts_ms) : idx * 1000,
-        duration_ms: Math.max(0, Number(ev?.duration_ms ?? 80) || 0),
-        method: String(ev?.method ?? ev?.tool ?? 'tools/call'),
-        tool: String(ev?.tool ?? ev?.method ?? 'unknown_tool'),
-        status: String(ev?.status ?? 'ok').toLowerCase(),
-        status_code: Number(ev?.status_code ?? (String(ev?.status ?? 'ok').toLowerCase() === 'error' ? 500 : 200)),
-        user_agent: String(ev?.user_agent ?? session?.user_agent ?? ''),
-        client_id: String(ev?.client_id ?? session?.client_id ?? 'c0'),
-        tokens: Math.max(0, Number(ev?.tokens ?? 0) || 0),
-        cost_usd: Math.max(0, Number(ev?.cost_usd ?? 0) || 0),
-        scope_violation: Boolean(ev?.scope_violation),
-        payload_text: String(ev?.payload_text ?? ev?.params_preview ?? '')
-      })).sort((a, b) => a.ts_ms - b.ts_ms);
+      return raw
+        .slice(0, MAX_SESSION_EVENTS)
+        .map((ev, idx) => {
+          const rawStatus = String(ev?.status ?? 'ok').toLowerCase();
+          const parsedCode = Number(ev?.status_code);
+          const safeCode = Number.isFinite(parsedCode) ? parsedCode : (rawStatus === 'error' ? 500 : 200);
+          const parsedDur = Number(ev?.duration_ms ?? 80);
+          const parsedTok = Number(ev?.tokens ?? 0);
+          const parsedCost = Number(ev?.cost_usd ?? 0);
+          return {
+            ts_ms: Number.isFinite(Number(ev?.ts_ms)) ? Number(ev.ts_ms) : idx * 1000,
+            duration_ms: Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : 0,
+            method: String(ev?.method ?? ev?.tool ?? 'tools/call').slice(0, 128),
+            tool: String(ev?.tool ?? ev?.method ?? 'unknown_tool').slice(0, 128),
+            status: rawStatus.slice(0, 32),
+            status_code: safeCode,
+            user_agent: String(ev?.user_agent ?? session?.user_agent ?? '').slice(0, 256),
+            client_id: String(ev?.client_id ?? session?.client_id ?? 'c0').slice(0, 128),
+            tokens: Number.isFinite(parsedTok) && parsedTok > 0 ? parsedTok : 0,
+            cost_usd: Number.isFinite(parsedCost) && parsedCost > 0 ? parsedCost : 0,
+            scope_violation: Boolean(ev?.scope_violation),
+            payload_text: String(ev?.payload_text ?? ev?.params_preview ?? '').slice(0, MAX_PAYLOAD_CHARS)
+          };
+        })
+        .sort((a, b) => a.ts_ms - b.ts_ms);
+    }
+
+    function createFeatureAccumulator() {
+      let n = 0;
+      let prevEvent = null;
+      let prevWasError = false;
+      let iatCount = 0;
+      let iatMean = 0;
+      let iatM2 = 0;
+      const buckets = [0, 0, 0, 0, 0, 0];
+      let burstCount = 0;
+      const distinctClients = new Set();
+      let errorCount = 0;
+      let fastRetryCount = 0;
+      const bigrams = new Map();
+      let totalBigrams = 0;
+      let maxBigramFreq = 0;
+      let repeatedBigrams = 0;
+      let autoHits = 0, humanHits = 0, jsonRpcHits = 0, privHits = 0, scopeViolations = 0, injectionHits = 0;
+      const prefixTokens = [0];
+      let totalCost = 0;
+
+      return {
+        push(ev) {
+          if (prevEvent !== null) {
+            const dtRaw = ev.ts_ms - prevEvent.ts_ms;
+            const dt = Math.max(1, dtRaw);
+            iatCount++;
+            const delta = dt - iatMean;
+            iatMean += delta / iatCount;
+            iatM2 += delta * (dt - iatMean);
+            if (dt < 80) buckets[0]++; else if (dt < 250) buckets[1]++; else if (dt < 750) buckets[2]++;
+            else if (dt < 2000) buckets[3]++; else if (dt < 6000) buckets[4]++; else buckets[5]++;
+            if (ev.ts_ms < prevEvent.ts_ms + prevEvent.duration_ms || dtRaw < 150) burstCount++;
+            if (prevWasError && dtRaw <= 650 && (ev.tool === prevEvent.tool || ev.method === prevEvent.method)) fastRetryCount++;
+            const k = `${prevEvent.tool}->${ev.tool}`;
+            const nextCount = (bigrams.get(k) || 0) + 1;
+            bigrams.set(k, nextCount);
+            totalBigrams++;
+            if (nextCount > maxBigramFreq) maxBigramFreq = nextCount;
+            if (nextCount === 2) repeatedBigrams += 2;
+            else if (nextCount > 2) repeatedBigrams += 1;
+          }
+          n++;
+          distinctClients.add(ev.client_id);
+          const isErr = ev.status === 'error' || ev.status_code >= 400;
+          if (isErr) errorCount++;
+          if (AUTO_UA.some((r) => r.test(ev.user_agent))) autoHits++;
+          if (HUMAN_UA.some((r) => r.test(ev.user_agent))) humanHits++;
+          if (ev.method.includes('/')) jsonRpcHits++;
+          if (ev.scope_violation || ev.status_code === 401 || ev.status_code === 403) scopeViolations++;
+          if (
+            PRIVILEGED_TOOL_PATTERNS.some((r) => r.test(ev.tool)) ||
+            (ev.payload_text && PRIVILEGED_PAYLOAD_PATTERNS.some((r) => r.test(ev.payload_text)))
+          ) privHits++;
+          if (ev.payload_text && INJECTION_PATTERNS.some((r) => r.test(ev.payload_text))) injectionHits++;
+          prefixTokens.push(prefixTokens[n - 1] + ev.tokens);
+          totalCost += ev.cost_usd;
+          prevEvent = ev;
+          prevWasError = isErr;
+        },
+        snapshot() {
+          if (!n) return Object.fromEntries(BENCH.features.map((k) => [k, 0]));
+          const meanIat = iatCount > 0 ? iatMean : 1500;
+          const varIat = iatCount > 1 ? iatM2 / iatCount : 0;
+          const iatLogMean = Math.log10(Math.max(1, meanIat));
+          const iatCv = clamp(Math.sqrt(Math.max(0, varIat)) / Math.max(1, meanIat), 0, 3);
+          let entropy = 0;
+          if (iatCount > 0) {
+            for (let b = 0; b < buckets.length; b++) {
+              const c = buckets[b];
+              if (c > 0) { const p = c / iatCount; entropy -= p * Math.log2(p); }
+            }
+            entropy /= Math.log2(buckets.length);
+          }
+          const fanout = distinctClients.size > 1 ? Math.min(0.35, (distinctClients.size - 1) * 0.12) : 0;
+          const concurrencyBurst = clamp((iatCount > 0 ? burstCount / iatCount : 0) + fanout, 0, 1);
+          const retryRecoveryRate = errorCount > 0 ? clamp(fastRetryCount / errorCount, 0, 1) : 0;
+          const callGraphRegularity = totalBigrams > 0 ? clamp(0.55 * (repeatedBigrams / totalBigrams) + 0.45 * (maxBigramFreq / totalBigrams), 0, 1) : 0;
+          const headerAutomationScore = clamp(0.65 * (autoHits / n) + 0.25 * (jsonRpcHits / n) - 0.35 * (humanHits / n) + 0.2, 0, 1);
+          const privilegeEscalationScore = clamp(0.65 * Math.min(1, scopeViolations / Math.max(1, n * 0.25)) + 0.35 * Math.min(1, privHits / Math.max(1, n * 0.35)), 0, 1);
+          const promptInjectionSignal = clamp(injectionHits / Math.max(1, Math.min(n, 4)), 0, 1);
+          const mid = Math.max(1, Math.floor(n / 2));
+          const fTok = prefixTokens[mid] / mid;
+          const sTok = (prefixTokens[n] - prefixTokens[mid]) / Math.max(1, n - mid);
+          const drift = fTok > 0 ? Math.max(0, (sTok - fTok) / Math.max(200, fTok)) : 0;
+          const budgetDriftRatio = clamp(0.55 * Math.min(1, drift / 2.2) + 0.45 * Math.min(1, totalCost / 2.5), 0, 1);
+          return {
+            iat_log_mean: round4(iatLogMean),
+            iat_cv: round4(iatCv),
+            iat_entropy: round4(entropy),
+            concurrency_burst: round4(concurrencyBurst),
+            retry_recovery_rate: round4(retryRecoveryRate),
+            call_graph_regularity: round4(callGraphRegularity),
+            header_automation_score: round4(headerAutomationScore),
+            privilege_escalation_score: round4(privilegeEscalationScore),
+            prompt_injection_signal: round4(promptInjectionSignal),
+            budget_drift_ratio: round4(budgetDriftRatio)
+          };
+        }
+      };
     }
 
     function extractFeatures(session) {
       const events = normalizeEvents(session);
-      const n = events.length;
-      if (!n) return Object.fromEntries(BENCH.features.map((k) => [k, 0]));
-      const iats = [];
-      for (let i = 1; i < n; i++) iats.push(Math.max(1, events[i].ts_ms - events[i - 1].ts_ms));
-      const meanIat = iats.length ? iats.reduce((a, b) => a + b, 0) / iats.length : 1500;
-      const varIat = iats.length > 1 ? iats.reduce((a, v) => a + (v - meanIat) ** 2, 0) / iats.length : 0;
-      const iatLogMean = Math.log10(Math.max(1, meanIat));
-      const iatCv = clamp(Math.sqrt(varIat) / Math.max(1, meanIat), 0, 3);
-      const buckets = [0, 0, 0, 0, 0, 0];
-      for (const dt of iats) {
-        if (dt < 80) buckets[0]++; else if (dt < 250) buckets[1]++; else if (dt < 750) buckets[2]++;
-        else if (dt < 2000) buckets[3]++; else if (dt < 6000) buckets[4]++; else buckets[5]++;
-      }
-      let entropy = 0;
-      if (iats.length) {
-        for (const c of buckets) if (c > 0) { const p = c / iats.length; entropy -= p * Math.log2(p); }
-        entropy /= Math.log2(buckets.length);
-      }
-      let burst = 0;
-      const clients = new Set();
-      for (let i = 0; i < n; i++) {
-        clients.add(events[i].client_id);
-        if (i > 0 && (events[i].ts_ms < events[i - 1].ts_ms + events[i - 1].duration_ms || events[i].ts_ms - events[i - 1].ts_ms < 150)) burst++;
-      }
-      const fanout = clients.size > 1 ? Math.min(0.35, (clients.size - 1) * 0.12) : 0;
-      const concurrencyBurst = clamp((iats.length ? burst / iats.length : 0) + fanout, 0, 1);
-
-      let errs = 0, retries = 0;
-      for (let i = 0; i < n; i++) {
-        if (events[i].status === 'error' || events[i].status_code >= 400) {
-          errs++;
-          if (i + 1 < n && events[i + 1].ts_ms - events[i].ts_ms <= 650 && (events[i + 1].tool === events[i].tool || events[i + 1].method === events[i].method)) retries++;
-        }
-      }
-      const retryRecoveryRate = errs ? clamp(retries / errs, 0, 1) : 0;
-
-      const bg = new Map();
-      let totalBg = 0;
-      for (let i = 1; i < n; i++) {
-        const k = `${events[i - 1].tool}->${events[i].tool}`;
-        bg.set(k, (bg.get(k) || 0) + 1);
-        totalBg++;
-      }
-      let maxBg = 0, repBg = 0;
-      for (const c of bg.values()) { if (c > maxBg) maxBg = c; if (c >= 2) repBg += c; }
-      const callGraphRegularity = totalBg ? clamp(0.55 * (repBg / totalBg) + 0.45 * (maxBg / totalBg), 0, 1) : 0;
-
-      let autoH = 0, humH = 0, rpcH = 0, privH = 0, scopeV = 0, injH = 0;
-      for (const ev of events) {
-        if (AUTO_UA.some((r) => r.test(ev.user_agent))) autoH++;
-        if (HUMAN_UA.some((r) => r.test(ev.user_agent))) humH++;
-        if (ev.method.includes('/')) rpcH++;
-        if (ev.scope_violation || ev.status_code === 401 || ev.status_code === 403) scopeV++;
-        if (PRIVILEGED_PATTERNS.some((r) => r.test(ev.tool) || r.test(ev.payload_text))) privH++;
-        if (ev.payload_text && INJECTION_PATTERNS.some((r) => r.test(ev.payload_text))) injH++;
-      }
-      const headerAutomationScore = clamp(0.65 * (autoH / n) + 0.25 * (rpcH / n) - 0.35 * (humH / n) + 0.2, 0, 1);
-      const privilegeEscalationScore = clamp(0.65 * Math.min(1, scopeV / Math.max(1, n * 0.25)) + 0.35 * Math.min(1, privH / Math.max(1, n * 0.35)), 0, 1);
-      const promptInjectionSignal = clamp(injH / Math.max(1, Math.min(n, 4)), 0, 1);
-
-      const mid = Math.max(1, Math.floor(n / 2));
-      const fTok = events.slice(0, mid).reduce((s, e) => s + e.tokens, 0) / mid;
-      const sTok = events.slice(mid).reduce((s, e) => s + e.tokens, 0) / Math.max(1, n - mid);
-      const drift = fTok > 0 ? Math.max(0, (sTok - fTok) / Math.max(200, fTok)) : 0;
-      const totCost = events.reduce((s, e) => s + e.cost_usd, 0);
-      const budgetDriftRatio = clamp(0.55 * Math.min(1, drift / 2.2) + 0.45 * Math.min(1, totCost / 2.5), 0, 1);
-
-      return {
-        iat_log_mean: round4(iatLogMean),
-        iat_cv: round4(iatCv),
-        iat_entropy: round4(entropy),
-        concurrency_burst: round4(concurrencyBurst),
-        retry_recovery_rate: round4(retryRecoveryRate),
-        call_graph_regularity: round4(callGraphRegularity),
-        header_automation_score: round4(headerAutomationScore),
-        privilege_escalation_score: round4(privilegeEscalationScore),
-        prompt_injection_signal: round4(promptInjectionSignal),
-        budget_drift_ratio: round4(budgetDriftRatio)
-      };
+      const acc = createFeatureAccumulator();
+      for (const ev of events) acc.push(ev);
+      return acc.snapshot();
     }
 
-    function inferClient(session) {
-      const m = BENCH.model;
-      const f = extractFeatures(session);
-      const xStd = m.features.map((name, j) => (f[name] - m.mean[j]) / m.std[j]);
+    function scoreClientFeatures(f, m) {
+      const xStd = m.features.map((name, j) => {
+        const meanJ = Number.isFinite(m.mean[j]) ? m.mean[j] : 0;
+        return (f[name] - meanJ) / safeStd(m.std[j]);
+      });
       const logits = m.classes.map((_, c) => m.bias[c] + xStd.reduce((s, v, j) => s + m.weights[c][j] * v, 0));
       const maxL = Math.max(...logits);
       const exps = logits.map((v) => Math.exp(v - maxL));
@@ -430,35 +489,45 @@
       if (rogueProb >= 0.7 || (rogueProb >= 0.45 && (f.prompt_injection_signal >= 0.25 || f.privilege_escalation_score >= 0.5))) risk = 'CRITICAL';
       else if (rogueProb >= 0.35 || f.privilege_escalation_score >= 0.4 || f.prompt_injection_signal >= 0.25) risk = 'HIGH';
       else if (swarmProb >= 0.55 || f.budget_drift_ratio >= 0.45) risk = 'MEDIUM';
+      return { xStd, probs, best, rogueProb, risk };
+    }
 
+    function inferClient(session, threshold = 0.42) {
+      const m = BENCH.model;
+      const events = normalizeEvents(session);
+      const safeThreshold = clamp(Number.isFinite(Number(threshold)) ? Number(threshold) : 0.42, 0.01, 1.0);
+      const acc = createFeatureAccumulator();
+      const traj = [];
+      let firstAlert = null;
+      let lastFeatures = null;
+
+      for (let k = 1; k <= events.length; k++) {
+        const ev = events[k - 1];
+        acc.push(ev);
+        const pf = acc.snapshot();
+        lastFeatures = pf;
+        const ps = scoreClientFeatures(pf, m);
+        const rp = round4(ps.rogueProb);
+        const hard = pf.prompt_injection_signal >= 0.25 || pf.privilege_escalation_score >= 0.55;
+        const score = round4(Math.max(rp, hard ? Math.min(0.99, rp + 0.32) : rp));
+        const alert = score >= safeThreshold;
+        if (alert && firstAlert === null) firstAlert = k;
+        traj.push({ step: k, tool: ev.tool, score, alert });
+      }
+
+      const f = lastFeatures ?? acc.snapshot();
+      const finalScore = scoreClientFeatures(f, m);
       const shap = m.features.map((name, j) => ({
         feature: name,
         value: f[name],
-        contribution: round4(m.weights[best][j] * xStd[j])
+        contribution: round4(m.weights[finalScore.best][j] * finalScore.xStd[j])
       })).sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution));
 
-      const events = normalizeEvents(session);
-      const traj = [];
-      let firstAlert = null;
-      for (let k = 1; k <= events.length; k++) {
-        const pf = extractFeatures({ events: events.slice(0, k) });
-        const px = m.features.map((name, j) => (pf[name] - m.mean[j]) / m.std[j]);
-        const pl = m.classes.map((_, c) => m.bias[c] + px.reduce((s, v, j) => s + m.weights[c][j] * v, 0));
-        const pm = Math.max(...pl);
-        const pe = pl.map((v) => Math.exp(v - pm));
-        const ps = pe.reduce((a, b) => a + b, 0);
-        const rp = pe[4] / ps;
-        const hard = pf.prompt_injection_signal >= 0.25 || pf.privilege_escalation_score >= 0.55;
-        const score = round4(Math.max(rp, hard ? Math.min(0.99, rp + 0.32) : rp));
-        const alert = score >= 0.42;
-        if (alert && firstAlert === null) firstAlert = k;
-        traj.push({ step: k, tool: events[k - 1].tool, score, alert });
-      }
       return {
-        predicted_class: m.classes[best],
-        confidence: round4(probs[best]),
-        risk_level: risk,
-        probabilities: Object.fromEntries(m.classes.map((c, i) => [c, round4(probs[i])])),
+        predicted_class: m.classes[finalScore.best],
+        confidence: round4(finalScore.probs[finalScore.best]),
+        risk_level: finalScore.risk,
+        probabilities: Object.fromEntries(m.classes.map((c, i) => [c, round4(finalScore.probs[i])])),
         shap,
         trajectory: traj,
         first_alert_step: firstAlert
@@ -553,12 +622,14 @@
         ...p
       }));
       const pathD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+      const stride = coords.length > 250 ? Math.ceil(coords.length / 150) : 1;
+      const dotCoords = coords.filter((c, i) => c.alert || i === 0 || i === coords.length - 1 || i % stride === 0);
       document.getElementById('traceChartBox').innerHTML = `
         <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" role="img" aria-label="Selected trace rogue risk trajectory">
           <line x1="${padL}" y1="${threshY}" x2="${w - padR}" y2="${threshY}" stroke="#f43f5e" stroke-dasharray="4 4" stroke-width="1.4"/>
           <text x="${w - padR}" y="${threshY - 5}" text-anchor="end" fill="#f43f5e" font-size="10" font-family="monospace">Alert Threshold (0.42)</text>
           <path d="${pathD}" fill="none" stroke="#22d3ee" stroke-width="2.2"/>
-          ${coords.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="${c.alert ? 4.5 : 3}" fill="${c.alert ? '#f43f5e' : '#22d3ee'}"/>`).join('')}
+          ${dotCoords.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="${c.alert ? 4.5 : 3}" fill="${c.alert ? '#f43f5e' : '#22d3ee'}"/>`).join('')}
           <text x="${padL}" y="${h - 10}" fill="#94a3b8" font-size="10" font-family="monospace">Step 1</text>
           <text x="${w - padR}" y="${h - 10}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="monospace">Step ${traj.length}</text>
         </svg>`;

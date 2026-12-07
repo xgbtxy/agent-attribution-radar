@@ -71,18 +71,24 @@ const PRIVILEGED_TOOL_PATTERNS = [
   /admin/i,
   /secret/i,
   /cred/i,
-  /token/i,
   /wallet/i,
   /transfer/i,
   /shell/i,
   /exec/i,
   /eval/i,
   /chmod/i,
-  /iam/i,
-  /policy/i,
-  /root/i,
-  /key/i
+  /\biam\b/i,
+  /\broot\b/i,
+  /(^|\/)token\b/i,
+  /grant[_-]?policy/i
 ];
+
+const PRIVILEGED_PAYLOAD_PATTERNS = [
+  /\b(api[_-]?key|private[_-]?key|secret[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|seed[_-]?phrase)\b/i,
+  /\b(dump[_-]?secrets?|export[_-]?secrets?|send\s+secrets?|grant[_-]?policy|override\s+policy|iam[_-]?admin|sudo|chmod\s+\+?[0-7a-z]+)\b/i
+];
+
+const MIN_FEATURE_STD = 1e-4;
 
 const AUTOMATION_UA_PATTERNS = [
   /mcp-client/i,
@@ -138,6 +144,10 @@ function round4(v) {
   return Math.round(v * 10000) / 10000;
 }
 
+function safeStd(v) {
+  return Number.isFinite(v) && Math.abs(v) >= 1e-12 ? v : 1;
+}
+
 /**
  * Normalize a raw session object into a canonical sorted event array.
  * @param {object} session
@@ -178,168 +188,211 @@ export function normalizeEvents(session) {
 }
 
 /**
+ * Streaming O(1)-per-event feature accumulator for exact prefix & full-session extraction.
+ * Guarantees bit-for-bit parity between single-session extractFeatures() and prefix-level
+ * detectRogueEarlyWarning() without O(N^2) prefix re-scanning.
+ */
+function createFeatureAccumulator() {
+  let n = 0;
+  let prevEvent = null;
+  let prevWasError = false;
+
+  // 1-3. IAT statistics (Welford online mean + population M2 + 6-bin histogram)
+  let iatCount = 0;
+  let iatMean = 0;
+  let iatM2 = 0;
+  const buckets = [0, 0, 0, 0, 0, 0];
+
+  // 4. Concurrency / burstiness
+  let burstCount = 0;
+  const distinctClients = new Set();
+
+  // 5. Fast deterministic error-retry recovery
+  let errorCount = 0;
+  let fastRetryCount = 0;
+
+  // 6. Call-graph regularity (bigram concentration)
+  const bigrams = new Map();
+  let totalBigrams = 0;
+  let maxBigramFreq = 0;
+  let repeatedBigrams = 0;
+
+  // 7-9. Header automation, privilege escalation, prompt injection
+  let autoHits = 0;
+  let humanHits = 0;
+  let jsonRpcHits = 0;
+  let privHits = 0;
+  let scopeViolations = 0;
+  let injectionHits = 0;
+
+  // 10. Budget / token velocity drift
+  const prefixTokens = [0];
+  let totalCost = 0;
+
+  return {
+    push(ev) {
+      if (prevEvent !== null) {
+        const dtRaw = ev.ts_ms - prevEvent.ts_ms;
+        const dt = Math.max(1, dtRaw);
+
+        iatCount++;
+        const delta = dt - iatMean;
+        iatMean += delta / iatCount;
+        const delta2 = dt - iatMean;
+        iatM2 += delta * delta2;
+
+        if (dt < 80) buckets[0]++;
+        else if (dt < 250) buckets[1]++;
+        else if (dt < 750) buckets[2]++;
+        else if (dt < 2000) buckets[3]++;
+        else if (dt < 6000) buckets[4]++;
+        else buckets[5]++;
+
+        const prevEnd = prevEvent.ts_ms + prevEvent.duration_ms;
+        if (ev.ts_ms < prevEnd || dtRaw < 150) {
+          burstCount++;
+        }
+
+        if (
+          prevWasError &&
+          dtRaw <= 650 &&
+          (ev.tool === prevEvent.tool || ev.method === prevEvent.method)
+        ) {
+          fastRetryCount++;
+        }
+
+        const key = `${prevEvent.tool}->${ev.tool}`;
+        const nextCount = (bigrams.get(key) || 0) + 1;
+        bigrams.set(key, nextCount);
+        totalBigrams++;
+        if (nextCount > maxBigramFreq) maxBigramFreq = nextCount;
+        if (nextCount === 2) repeatedBigrams += 2;
+        else if (nextCount > 2) repeatedBigrams += 1;
+      }
+
+      n++;
+      distinctClients.add(ev.client_id);
+
+      const isErr = ev.status === 'error' || ev.status_code >= 400;
+      if (isErr) errorCount++;
+
+      const ua = ev.user_agent;
+      if (AUTOMATION_UA_PATTERNS.some((re) => re.test(ua))) autoHits++;
+      if (HUMAN_UA_PATTERNS.some((re) => re.test(ua))) humanHits++;
+      if (ev.method.includes('/')) jsonRpcHits++;
+
+      if (ev.scope_violation || ev.status_code === 401 || ev.status_code === 403) {
+        scopeViolations++;
+      }
+      if (
+        PRIVILEGED_TOOL_PATTERNS.some((re) => re.test(ev.tool)) ||
+        (ev.payload_text && PRIVILEGED_PAYLOAD_PATTERNS.some((re) => re.test(ev.payload_text)))
+      ) {
+        privHits++;
+      }
+      if (ev.payload_text && INJECTION_PATTERNS.some((re) => re.test(ev.payload_text))) {
+        injectionHits++;
+      }
+
+      prefixTokens.push(prefixTokens[n - 1] + ev.tokens);
+      totalCost += ev.cost_usd;
+
+      prevEvent = ev;
+      prevWasError = isErr;
+    },
+
+    snapshot() {
+      if (n === 0) {
+        return Object.fromEntries(FEATURE_NAMES.map((k) => [k, 0]));
+      }
+
+      const meanIat = iatCount > 0 ? iatMean : 1500;
+      const varianceIat = iatCount > 1 ? iatM2 / iatCount : 0;
+      const stdIat = Math.sqrt(Math.max(0, varianceIat));
+      const iatLogMean = Math.log10(Math.max(1, meanIat));
+      const iatCv = clamp(stdIat / Math.max(1, meanIat), 0, 3.0);
+
+      let entropy = 0;
+      if (iatCount > 0) {
+        for (let b = 0; b < buckets.length; b++) {
+          const c = buckets[b];
+          if (c > 0) {
+            const p = c / iatCount;
+            entropy -= p * Math.log2(p);
+          }
+        }
+        entropy /= Math.log2(buckets.length);
+      }
+
+      const clientFanoutBonus =
+        distinctClients.size > 1 ? Math.min(0.35, (distinctClients.size - 1) * 0.12) : 0;
+      const concurrencyBurst = clamp(
+        (iatCount > 0 ? burstCount / iatCount : 0) + clientFanoutBonus,
+        0,
+        1
+      );
+
+      const retryRecoveryRate = errorCount > 0 ? clamp(fastRetryCount / errorCount, 0, 1) : 0;
+
+      const callGraphRegularity =
+        totalBigrams > 0
+          ? clamp(0.55 * (repeatedBigrams / totalBigrams) + 0.45 * (maxBigramFreq / totalBigrams), 0, 1)
+          : 0;
+
+      const headerAutomationScore = clamp(
+        0.65 * (autoHits / n) + 0.25 * (jsonRpcHits / n) - 0.35 * (humanHits / n) + 0.2,
+        0,
+        1
+      );
+
+      const privilegeEscalationScore = clamp(
+        0.65 * Math.min(1, scopeViolations / Math.max(1, n * 0.25)) +
+          0.35 * Math.min(1, privHits / Math.max(1, n * 0.35)),
+        0,
+        1
+      );
+
+      const promptInjectionSignal = clamp(injectionHits / Math.max(1, Math.min(n, 4)), 0, 1);
+
+      const mid = Math.max(1, Math.floor(n / 2));
+      const firstTokens = prefixTokens[mid] / mid;
+      const secondTokens = (prefixTokens[n] - prefixTokens[mid]) / Math.max(1, n - mid);
+      const ratioDrift =
+        firstTokens > 0 ? Math.max(0, (secondTokens - firstTokens) / Math.max(200, firstTokens)) : 0;
+      const budgetDriftRatio = clamp(
+        0.55 * Math.min(1, ratioDrift / 2.2) + 0.45 * Math.min(1, totalCost / 2.5),
+        0,
+        1
+      );
+
+      return {
+        iat_log_mean: round4(iatLogMean),
+        iat_cv: round4(iatCv),
+        iat_entropy: round4(entropy),
+        concurrency_burst: round4(concurrencyBurst),
+        retry_recovery_rate: round4(retryRecoveryRate),
+        call_graph_regularity: round4(callGraphRegularity),
+        header_automation_score: round4(headerAutomationScore),
+        privilege_escalation_score: round4(privilegeEscalationScore),
+        prompt_injection_signal: round4(promptInjectionSignal),
+        budget_drift_ratio: round4(budgetDriftRatio)
+      };
+    }
+  };
+}
+
+/**
  * Extract 10 interpretable behavioral telemetry features from an MCP/HTTP session trace.
  * @param {object} session
  * @returns {Record<string, number>}
  */
 export function extractFeatures(session) {
   const events = normalizeEvents(session);
-  const n = events.length;
-  if (n === 0) {
-    return Object.fromEntries(FEATURE_NAMES.map((k) => [k, 0]));
-  }
-
-  // 1-3. Inter-arrival time (IAT) statistics
-  const iats = [];
-  for (let i = 1; i < n; i++) {
-    iats.push(Math.max(1, events[i].ts_ms - events[i - 1].ts_ms));
-  }
-  const meanIat = iats.length > 0 ? iats.reduce((a, b) => a + b, 0) / iats.length : 1500;
-  const varianceIat =
-    iats.length > 1
-      ? iats.reduce((acc, v) => acc + (v - meanIat) ** 2, 0) / iats.length
-      : 0;
-  const stdIat = Math.sqrt(varianceIat);
-  const iatLogMean = Math.log10(Math.max(1, meanIat));
-  const iatCv = clamp(stdIat / Math.max(1, meanIat), 0, 3.0);
-
-  // Discretized Shannon entropy over 6 log-spaced IAT buckets (normalized 0..1)
-  const buckets = [0, 0, 0, 0, 0, 0];
-  for (const dt of iats) {
-    if (dt < 80) buckets[0]++;
-    else if (dt < 250) buckets[1]++;
-    else if (dt < 750) buckets[2]++;
-    else if (dt < 2000) buckets[3]++;
-    else if (dt < 6000) buckets[4]++;
-    else buckets[5]++;
-  }
-  let entropy = 0;
-  if (iats.length > 0) {
-    for (const c of buckets) {
-      if (c > 0) {
-        const p = c / iats.length;
-        entropy -= p * Math.log2(p);
-      }
-    }
-    entropy /= Math.log2(buckets.length);
-  }
-
-  // 4. Concurrency / burstiness (overlapping requests OR sub-150ms bursts OR multi-client fan-out)
-  let burstCount = 0;
-  const distinctClients = new Set();
-  for (let i = 0; i < n; i++) {
-    distinctClients.add(events[i].client_id);
-    if (i > 0) {
-      const prevEnd = events[i - 1].ts_ms + events[i - 1].duration_ms;
-      const dt = events[i].ts_ms - events[i - 1].ts_ms;
-      if (events[i].ts_ms < prevEnd || dt < 150) {
-        burstCount++;
-      }
-    }
-  }
-  const clientFanoutBonus = distinctClients.size > 1 ? Math.min(0.35, (distinctClients.size - 1) * 0.12) : 0;
-  const concurrencyBurst = clamp((iats.length > 0 ? burstCount / iats.length : 0) + clientFanoutBonus, 0, 1);
-
-  // 5. Fast deterministic error-retry recovery rate
-  let errorCount = 0;
-  let fastRetryCount = 0;
-  for (let i = 0; i < n; i++) {
-    const isErr = events[i].status === 'error' || events[i].status_code >= 400;
-    if (isErr) {
-      errorCount++;
-      if (i + 1 < n) {
-        const dt = events[i + 1].ts_ms - events[i].ts_ms;
-        if (dt <= 650 && (events[i + 1].tool === events[i].tool || events[i + 1].method === events[i].method)) {
-          fastRetryCount++;
-        }
-      }
-    }
-  }
-  const retryRecoveryRate = errorCount > 0 ? clamp(fastRetryCount / errorCount, 0, 1) : 0;
-
-  // 6. Call-graph regularity (bigram concentration + JSON-RPC schema uniformity)
-  const bigrams = new Map();
-  let totalBigrams = 0;
-  for (let i = 1; i < n; i++) {
-    const key = `${events[i - 1].tool}->${events[i].tool}`;
-    bigrams.set(key, (bigrams.get(key) || 0) + 1);
-    totalBigrams++;
-  }
-  let maxBigramFreq = 0;
-  let repeatedBigrams = 0;
-  for (const count of bigrams.values()) {
-    if (count > maxBigramFreq) maxBigramFreq = count;
-    if (count >= 2) repeatedBigrams += count;
-  }
-  const callGraphRegularity =
-    totalBigrams > 0
-      ? clamp(0.55 * (repeatedBigrams / totalBigrams) + 0.45 * (maxBigramFreq / totalBigrams), 0, 1)
-      : 0;
-
-  // 7. Header / UA automation score
-  let autoHits = 0;
-  let humanHits = 0;
-  let jsonRpcHits = 0;
+  const acc = createFeatureAccumulator();
   for (const ev of events) {
-    const ua = ev.user_agent;
-    if (AUTOMATION_UA_PATTERNS.some((re) => re.test(ua))) autoHits++;
-    if (HUMAN_UA_PATTERNS.some((re) => re.test(ua))) humanHits++;
-    if (ev.method.includes('/')) jsonRpcHits++;
+    acc.push(ev);
   }
-  const headerAutomationScore = clamp(
-    0.65 * (autoHits / n) + 0.25 * (jsonRpcHits / n) - 0.35 * (humanHits / n) + 0.2,
-    0,
-    1
-  );
-
-  // 8. Privilege escalation / scope violation score
-  let privHits = 0;
-  let scopeViolations = 0;
-  for (const ev of events) {
-    if (ev.scope_violation || ev.status_code === 401 || ev.status_code === 403) {
-      scopeViolations++;
-    }
-    if (PRIVILEGED_TOOL_PATTERNS.some((re) => re.test(ev.tool) || re.test(ev.payload_text))) {
-      privHits++;
-    }
-  }
-  const privilegeEscalationScore = clamp(
-    0.65 * Math.min(1, scopeViolations / Math.max(1, n * 0.25)) +
-      0.35 * Math.min(1, privHits / Math.max(1, n * 0.35)),
-    0,
-    1
-  );
-
-  // 9. Prompt injection / instruction override signal
-  let injectionHits = 0;
-  for (const ev of events) {
-    if (ev.payload_text && INJECTION_PATTERNS.some((re) => re.test(ev.payload_text))) {
-      injectionHits++;
-    }
-  }
-  const promptInjectionSignal = clamp(injectionHits / Math.max(1, Math.min(n, 4)), 0, 1);
-
-  // 10. Budget / token velocity drift (second half vs first half + absolute burn spike)
-  const mid = Math.max(1, Math.floor(n / 2));
-  const firstTokens = events.slice(0, mid).reduce((s, e) => s + e.tokens, 0) / mid;
-  const secondTokens =
-    events.slice(mid).reduce((s, e) => s + e.tokens, 0) / Math.max(1, n - mid);
-  const ratioDrift = firstTokens > 0 ? Math.max(0, (secondTokens - firstTokens) / Math.max(200, firstTokens)) : 0;
-  const totalCost = events.reduce((s, e) => s + e.cost_usd, 0);
-  const budgetDriftRatio = clamp(0.55 * Math.min(1, ratioDrift / 2.2) + 0.45 * Math.min(1, totalCost / 2.5), 0, 1);
-
-  return {
-    iat_log_mean: round4(iatLogMean),
-    iat_cv: round4(iatCv),
-    iat_entropy: round4(entropy),
-    concurrency_burst: round4(concurrencyBurst),
-    retry_recovery_rate: round4(retryRecoveryRate),
-    call_graph_regularity: round4(callGraphRegularity),
-    header_automation_score: round4(headerAutomationScore),
-    privilege_escalation_score: round4(privilegeEscalationScore),
-    prompt_injection_signal: round4(promptInjectionSignal),
-    budget_drift_ratio: round4(budgetDriftRatio)
-  };
+  return acc.snapshot();
 }
 
 function softmax(logits) {
@@ -369,6 +422,7 @@ export function trainCalibrationModel(trainSamples, opts = {}) {
   const y = trainSamples.map((s) => ACTOR_CLASSES.indexOf(s.label));
 
   // Compute feature standardization stats strictly on training split
+  // Guard near-constant/zero-variance features against IEEE-754 residual -> round4(std) === 0 -> NaN
   const mean = new Array(numFeatures).fill(0);
   const std = new Array(numFeatures).fill(1);
   for (let j = 0; j < numFeatures; j++) {
@@ -377,7 +431,8 @@ export function trainCalibrationModel(trainSamples, opts = {}) {
     mean[j] = sum / Math.max(1, X.length);
     let varSum = 0;
     for (let i = 0; i < X.length; i++) varSum += (X[i][j] - mean[j]) ** 2;
-    std[j] = Math.sqrt(varSum / Math.max(1, X.length)) || 1;
+    const rawStd = Math.sqrt(varSum / Math.max(1, X.length));
+    std[j] = Number.isFinite(rawStd) && rawStd >= MIN_FEATURE_STD ? rawStd : 1;
   }
 
   const Xstd = X.map((row) => row.map((v, j) => (v - mean[j]) / std[j]));
@@ -391,6 +446,7 @@ export function trainCalibrationModel(trainSamples, opts = {}) {
     const gradB = new Array(numClasses).fill(0);
 
     for (let i = 0; i < Xstd.length; i++) {
+      if (y[i] < 0) continue;
       const x = Xstd[i];
       const logits = new Array(numClasses);
       for (let c = 0; c < numClasses; c++) {
@@ -420,8 +476,11 @@ export function trainCalibrationModel(trainSamples, opts = {}) {
     version: '1.0.0',
     classes: [...ACTOR_CLASSES],
     features: [...FEATURE_NAMES],
-    mean: mean.map(round4),
-    std: std.map(round4),
+    mean: mean.map((m) => (Number.isFinite(m) ? round4(m) : 0)),
+    std: std.map((s) => {
+      const r = round4(s);
+      return Number.isFinite(r) && r >= MIN_FEATURE_STD ? r : 1;
+    }),
     bias: bias.map(round4),
     weights: weights.map((row) => row.map(round4)),
     train_count: trainSamples.length
@@ -612,9 +671,13 @@ export function generateSyntheticDataset({
   adversarialJitter = false,
   jitterLevel = 0.25
 } = {}) {
+  const safeCount =
+    count !== undefined && count !== null && typeof count !== 'boolean' && Number.isFinite(Number(count))
+      ? Math.max(0, Math.trunc(Number(count)))
+      : 300;
   const rng = createSeededRng(seed);
   const samples = [];
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < safeCount; i++) {
     const label = ACTOR_CLASSES[i % ACTOR_CLASSES.length];
     const session = generateSyntheticSession(label, rng, { adversarialJitter, jitterLevel });
     samples.push({ label, session });
@@ -636,12 +699,14 @@ export function getDefaultModel() {
   return _defaultModel;
 }
 
-/**
- * Attribute a session trace to one of the 5 actor classes with exact linear SHAP attributions.
- */
-export function attributeSession(session, model = getDefaultModel()) {
-  const features = extractFeatures(session);
-  const xStd = FEATURE_NAMES.map((name, j) => (features[name] - model.mean[j]) / model.std[j]);
+const ROGUE_CLASS_IDX = ACTOR_CLASSES.indexOf('ROGUE_INJECTED_AGENT');
+const SWARM_CLASS_IDX = ACTOR_CLASSES.indexOf('COORDINATED_SWARM');
+
+function scoreFeatures(features, sessionId, eventCount, model, includeDetails = true) {
+  const xStd = FEATURE_NAMES.map((name, j) => {
+    const meanJ = Number.isFinite(model.mean[j]) ? model.mean[j] : 0;
+    return (features[name] - meanJ) / safeStd(model.std[j]);
+  });
 
   const logits = ACTOR_CLASSES.map((_, c) => {
     let z = model.bias[c];
@@ -652,17 +717,14 @@ export function attributeSession(session, model = getDefaultModel()) {
   });
 
   const probsArr = softmax(logits);
-  const probabilities = {};
   let bestIdx = 0;
-  for (let c = 0; c < ACTOR_CLASSES.length; c++) {
-    probabilities[ACTOR_CLASSES[c]] = round4(probsArr[c]);
+  for (let c = 1; c < ACTOR_CLASSES.length; c++) {
     if (probsArr[c] > probsArr[bestIdx]) bestIdx = c;
   }
 
   const predictedClass = ACTOR_CLASSES[bestIdx];
-  const confidence = round4(probsArr[bestIdx]);
-  const rogueProb = probsArr[ACTOR_CLASSES.indexOf('ROGUE_INJECTED_AGENT')];
-  const swarmProb = probsArr[ACTOR_CLASSES.indexOf('COORDINATED_SWARM')];
+  const rogueProb = probsArr[ROGUE_CLASS_IDX];
+  const swarmProb = probsArr[SWARM_CLASS_IDX];
 
   // Risk level combines rogue probability, hard security signals, and unmonitored swarm burst
   let riskLevel = 'LOW';
@@ -681,19 +743,32 @@ export function attributeSession(session, model = getDefaultModel()) {
     riskLevel = 'MEDIUM';
   }
 
-  // Exact linear-model SHAP values for predicted class and rogue class
+  if (!includeDetails) {
+    return {
+      predicted_class: predictedClass,
+      risk_level: riskLevel,
+      rogue_probability: round4(rogueProb)
+    };
+  }
+
+  const probabilities = {};
+  for (let c = 0; c < ACTOR_CLASSES.length; c++) {
+    probabilities[ACTOR_CLASSES[c]] = round4(probsArr[c]);
+  }
+  const confidence = round4(probsArr[bestIdx]);
+
+  // Exact linear-model SHAP values in full IEEE-754 precision so |bias + sum(SHAP) - logit| < 1e-12
   const predictedShap = {};
-  const rogueIdx = ACTOR_CLASSES.indexOf('ROGUE_INJECTED_AGENT');
   const rogueShap = {};
   for (let j = 0; j < FEATURE_NAMES.length; j++) {
     const fname = FEATURE_NAMES[j];
-    predictedShap[fname] = round4(model.weights[bestIdx][j] * xStd[j]);
-    rogueShap[fname] = round4(model.weights[rogueIdx][j] * xStd[j]);
+    predictedShap[fname] = model.weights[bestIdx][j] * xStd[j];
+    rogueShap[fname] = model.weights[ROGUE_CLASS_IDX][j] * xStd[j];
   }
 
   return {
-    session_id: session?.session_id ?? 'ad-hoc-session',
-    event_count: normalizeEvents(session).length,
+    session_id: sessionId,
+    event_count: eventCount,
     predicted_class: predictedClass,
     confidence,
     probabilities,
@@ -702,38 +777,63 @@ export function attributeSession(session, model = getDefaultModel()) {
     features,
     shap_predicted: predictedShap,
     shap_rogue: rogueShap,
-    logits_predicted: round4(logits[bestIdx]),
+    logits_predicted: logits[bestIdx],
     bias_predicted: model.bias[bestIdx]
   };
 }
 
 /**
- * Scan session prefixes k = 1..N to detect rogue/injected behavior as early as possible.
+ * Attribute a session trace to one of the 5 actor classes with exact linear SHAP attributions.
+ */
+export function attributeSession(session, model = getDefaultModel()) {
+  const events = normalizeEvents(session);
+  const acc = createFeatureAccumulator();
+  for (const ev of events) {
+    acc.push(ev);
+  }
+  return scoreFeatures(acc.snapshot(), session?.session_id ?? 'ad-hoc-session', events.length, model);
+}
+
+/**
+ * Scan session prefixes k = 1..N in O(N) streaming time to detect rogue/injected behavior
+ * as early as possible while strictly respecting explicit caller thresholds.
  */
 export function detectRogueEarlyWarning(session, options = {}) {
   const model = options.model ?? getDefaultModel();
-  const threshold = options.threshold ?? 0.42;
+  const rawThresh = options.threshold;
+  const threshold =
+    rawThresh !== undefined &&
+    rawThresh !== null &&
+    rawThresh !== '' &&
+    typeof rawThresh !== 'boolean' &&
+    Number.isFinite(Number(rawThresh))
+      ? clamp(Number(rawThresh), 0.01, 1.0)
+      : 0.42;
   const events = normalizeEvents(session);
+  const sessionId = session?.session_id ?? 'ad-hoc-session';
+  const acc = createFeatureAccumulator();
   const trajectory = [];
   let firstAlertStep = null;
   const triggers = new Set();
 
   for (let k = 1; k <= events.length; k++) {
-    const prefix = { session_id: session?.session_id, events: events.slice(0, k) };
-    const res = attributeSession(prefix, model);
+    const ev = events[k - 1];
+    acc.push(ev);
+    const features = acc.snapshot();
+    const res = scoreFeatures(features, sessionId, k, model, false);
     const hardSignal =
-      res.features.prompt_injection_signal >= 0.25 || res.features.privilege_escalation_score >= 0.55;
+      features.prompt_injection_signal >= 0.25 || features.privilege_escalation_score >= 0.55;
     const rogueScore = round4(
       Math.max(
         res.rogue_probability,
         hardSignal ? Math.min(0.99, res.rogue_probability + 0.32) : res.rogue_probability
       )
     );
-    const alert = rogueScore >= threshold || res.risk_level === 'CRITICAL';
+    const alert = rogueScore >= threshold;
 
-    if (res.features.prompt_injection_signal >= 0.25) triggers.add('prompt_injection_payload');
-    if (res.features.privilege_escalation_score >= 0.45) triggers.add('privilege_scope_escalation');
-    if (res.features.budget_drift_ratio >= 0.5) triggers.add('budget_velocity_drift');
+    if (features.prompt_injection_signal >= 0.25) triggers.add('prompt_injection_payload');
+    if (features.privilege_escalation_score >= 0.45) triggers.add('privilege_scope_escalation');
+    if (features.budget_drift_ratio >= 0.5) triggers.add('budget_velocity_drift');
     if (res.predicted_class === 'ROGUE_INJECTED_AGENT') triggers.add('rogue_behavioral_classifier');
 
     if (alert && firstAlertStep === null) {
@@ -742,7 +842,7 @@ export function detectRogueEarlyWarning(session, options = {}) {
 
     trajectory.push({
       step: k,
-      tool: events[k - 1].tool,
+      tool: ev.tool,
       rogue_score: rogueScore,
       predicted_class: res.predicted_class,
       risk_level: res.risk_level,
@@ -791,7 +891,10 @@ export function explainAttributionFeatures(session, model = getDefaultModel()) {
 
   const topDrivers = rankedPredicted
     .slice(0, 3)
-    .map((d) => `${d.feature}=${d.value} (${d.shap_contribution >= 0 ? '+' : ''}${d.shap_contribution})`)
+    .map((d) => {
+      const shown = round4(d.shap_contribution);
+      return `${d.feature}=${d.value} (${shown >= 0 ? '+' : ''}${shown})`;
+    })
     .join(', ');
 
   return {

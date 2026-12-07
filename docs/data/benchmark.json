@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_at": "2026-12-07T01:21:05.182Z",
+  "generated_at": "2026-12-07T02:45:00.990Z",
   "protocol": {
     "train_seed": 20261207,
     "train_count": 300,
@@ -447,30 +447,30 @@
           "budget_drift_ratio": 0.0284
         },
         "shap_predicted": {
-          "iat_log_mean": 1.3713,
-          "iat_cv": 0.1542,
-          "iat_entropy": 0.021,
-          "concurrency_burst": 0.1511,
-          "retry_recovery_rate": 0.0003,
-          "call_graph_regularity": 0.2828,
-          "header_automation_score": 2.4767,
-          "privilege_escalation_score": -0.0488,
-          "prompt_injection_signal": -0.0489,
-          "budget_drift_ratio": -0.0125
+          "iat_log_mean": 1.3712589022757695,
+          "iat_cv": 0.15418133738601825,
+          "iat_entropy": 0.021034128630705397,
+          "concurrency_burst": 0.151112622754491,
+          "retry_recovery_rate": 0.00029315476190476216,
+          "call_graph_regularity": 0.28279021905247076,
+          "header_automation_score": 2.476745308701993,
+          "privilege_escalation_score": -0.04882613866396761,
+          "prompt_injection_signal": -0.0489258865248227,
+          "budget_drift_ratio": -0.012493341815097541
         },
         "shap_rogue": {
-          "iat_log_mean": -0.1892,
-          "iat_cv": 0.0652,
-          "iat_entropy": 0.1553,
-          "concurrency_burst": -0.1493,
-          "retry_recovery_rate": -0.0005,
-          "call_graph_regularity": 0.2218,
-          "header_automation_score": -0.3078,
-          "privilege_escalation_score": -0.336,
-          "prompt_injection_signal": -0.3372,
-          "budget_drift_ratio": -0.3707
+          "iat_log_mean": -0.1891574297188755,
+          "iat_cv": 0.06520382978723405,
+          "iat_entropy": 0.1553484439834025,
+          "concurrency_burst": -0.14930134131736528,
+          "retry_recovery_rate": -0.0004634353741496603,
+          "call_graph_regularity": 0.22177391747325528,
+          "header_automation_score": -0.3077760816723384,
+          "privilege_escalation_score": -0.3359976467611336,
+          "prompt_injection_signal": -0.3371501773049646,
+          "budget_drift_ratio": -0.3706734944868532
         },
-        "logits_predicted": 3.8464,
+        "logits_predicted": 3.846370306559465,
         "bias_predicted": -0.5008
       },
       "early_warning": {
@@ -758,30 +758,30 @@
           "budget_drift_ratio": 0.0202
         },
         "shap_predicted": {
-          "iat_log_mean": 0.0005,
-          "iat_cv": 0.1384,
-          "iat_entropy": 0.5704,
-          "concurrency_burst": 0.428,
-          "retry_recovery_rate": 0.6821,
-          "call_graph_regularity": 0.1053,
-          "header_automation_score": -0.1315,
-          "privilege_escalation_score": 0.1797,
-          "prompt_injection_signal": 0.1786,
-          "budget_drift_ratio": 0.2155
+          "iat_log_mean": 0.00048082329317269057,
+          "iat_cv": 0.1384179939209727,
+          "iat_entropy": 0.5703983402489625,
+          "concurrency_burst": 0.42797992814371255,
+          "retry_recovery_rate": 0.6820586734693878,
+          "call_graph_regularity": 0.10526113092205809,
+          "header_automation_score": -0.13152493923189118,
+          "privilege_escalation_score": 0.17974402834008096,
+          "prompt_injection_signal": 0.1786143617021277,
+          "budget_drift_ratio": 0.21549045801526717
         },
         "shap_rogue": {
-          "iat_log_mean": -0.1144,
-          "iat_cv": 0.0203,
-          "iat_entropy": 0.0916,
-          "concurrency_burst": -0.1493,
-          "retry_recovery_rate": -0.2322,
-          "call_graph_regularity": 0.1657,
-          "header_automation_score": -0.0503,
-          "privilege_escalation_score": -0.336,
-          "prompt_injection_signal": -0.3372,
-          "budget_drift_ratio": -0.3935
+          "iat_log_mean": -0.11443594377510037,
+          "iat_cv": 0.020299574468085113,
+          "iat_entropy": 0.09156846473029043,
+          "concurrency_burst": -0.14930134131736528,
+          "retry_recovery_rate": -0.23218112244897962,
+          "call_graph_regularity": 0.1656708099847173,
+          "header_automation_score": -0.050325911521633473,
+          "privilege_escalation_score": -0.3359976467611336,
+          "prompt_injection_signal": -0.3371501773049646,
+          "budget_drift_ratio": -0.393475614927905
         },
-        "logits_predicted": 3.1319,
+        "logits_predicted": 3.131920798823851,
         "bias_predicted": 0.765
       },
       "early_warning": {
@@ -1137,30 +1137,30 @@
           "budget_drift_ratio": 0.0479
         },
         "shap_predicted": {
-          "iat_log_mean": -0.0284,
-          "iat_cv": 0.555,
-          "iat_entropy": 0.4786,
-          "concurrency_burst": 0.6197,
-          "retry_recovery_rate": -0.4493,
-          "call_graph_regularity": 0.7803,
-          "header_automation_score": 0.3738,
-          "privilege_escalation_score": 0.0493,
-          "prompt_injection_signal": 0.0519,
-          "budget_drift_ratio": 0.0467
+          "iat_log_mean": -0.028374999999999984,
+          "iat_cv": 0.555026139817629,
+          "iat_entropy": 0.4786302904564316,
+          "concurrency_burst": 0.6197170059880239,
+          "retry_recovery_rate": -0.4493450255102041,
+          "call_graph_regularity": 0.7803339276617423,
+          "header_automation_score": 0.3738434613514828,
+          "privilege_escalation_score": 0.04932487348178138,
+          "prompt_injection_signal": 0.051915248226950365,
+          "budget_drift_ratio": 0.04666861747243427
         },
         "shap_rogue": {
-          "iat_log_mean": -0.0542,
-          "iat_cv": -0.035,
-          "iat_entropy": -0.0791,
-          "concurrency_burst": -0.1493,
-          "retry_recovery_rate": -0.2322,
-          "call_graph_regularity": -0.4562,
-          "header_automation_score": 0.14,
-          "privilege_escalation_score": -0.336,
-          "prompt_injection_signal": -0.3372,
-          "budget_drift_ratio": -0.3164
+          "iat_log_mean": -0.05424297188755017,
+          "iat_cv": -0.03501106382978722,
+          "iat_entropy": -0.07910497925311204,
+          "concurrency_burst": -0.14930134131736528,
+          "retry_recovery_rate": -0.23218112244897962,
+          "call_graph_regularity": -0.4561849210392257,
+          "header_automation_score": 0.13996334467671367,
+          "privilege_escalation_score": -0.3359976467611336,
+          "prompt_injection_signal": -0.3371501773049646,
+          "budget_drift_ratio": -0.31644893977947414
         },
-        "logits_predicted": 2.3637,
+        "logits_predicted": 2.363739538946272,
         "bias_predicted": -0.114
       },
       "early_warning": {
@@ -1480,30 +1480,30 @@
           "budget_drift_ratio": 0.0521
         },
         "shap_predicted": {
-          "iat_log_mean": 0.929,
-          "iat_cv": 0.0571,
-          "iat_entropy": 0.0541,
-          "concurrency_burst": 1.865,
-          "retry_recovery_rate": 0.1467,
-          "call_graph_regularity": 0.2086,
-          "header_automation_score": 0.2467,
-          "privilege_escalation_score": 0.1557,
-          "prompt_injection_signal": 0.1555,
-          "budget_drift_ratio": 0.1031
+          "iat_log_mean": 0.9289636880856762,
+          "iat_cv": 0.05705939209726443,
+          "iat_entropy": 0.054062085062240646,
+          "concurrency_burst": 1.8649828023952097,
+          "retry_recovery_rate": 0.14670854591836735,
+          "call_graph_regularity": 0.20862414671421292,
+          "header_automation_score": 0.24672148760330578,
+          "privilege_escalation_score": 0.15570501012145746,
+          "prompt_injection_signal": 0.15554645390070923,
+          "budget_drift_ratio": 0.1031392705682782
         },
         "shap_rogue": {
-          "iat_log_mean": 0.1621,
-          "iat_cv": 0.0101,
-          "iat_entropy": -0.0411,
-          "concurrency_burst": 0.2653,
-          "retry_recovery_rate": 0.2313,
-          "call_graph_regularity": -0.1739,
-          "header_automation_score": 0.14,
-          "privilege_escalation_score": -0.336,
-          "prompt_injection_signal": -0.3372,
-          "budget_drift_ratio": -0.3048
+          "iat_log_mean": 0.1621315261044177,
+          "iat_cv": 0.010064255319148934,
+          "iat_entropy": -0.04114221991701244,
+          "concurrency_burst": 0.2653094371257485,
+          "retry_recovery_rate": 0.23125425170068026,
+          "call_graph_regularity": -0.17386408558329086,
+          "header_automation_score": 0.13996334467671367,
+          "privilege_escalation_score": -0.3359976467611336,
+          "prompt_injection_signal": -0.3371501773049646,
+          "budget_drift_ratio": -0.30476980491942324
         },
-        "logits_predicted": 3.9831,
+        "logits_predicted": 3.983112882466722,
         "bias_predicted": 0.0616
       },
       "early_warning": {
@@ -1887,30 +1887,30 @@
           "budget_drift_ratio": 0.6162
         },
         "shap_predicted": {
-          "iat_log_mean": 0.1091,
-          "iat_cv": 0.0568,
-          "iat_entropy": 0.1037,
-          "concurrency_burst": 0.1697,
-          "retry_recovery_rate": 0.1798,
-          "call_graph_regularity": 0.2209,
-          "header_automation_score": 0.14,
-          "privilege_escalation_score": 1.3687,
-          "prompt_injection_signal": 1.3769,
-          "budget_drift_ratio": 1.2638
+          "iat_log_mean": 0.10910722891566263,
+          "iat_cv": 0.05679319148936171,
+          "iat_entropy": 0.10371400414937758,
+          "concurrency_burst": 0.16970019161676647,
+          "retry_recovery_rate": 0.17976658163265308,
+          "call_graph_regularity": 0.2209407030056037,
+          "header_automation_score": 0.13996334467671367,
+          "privilege_escalation_score": 1.3687088309716597,
+          "prompt_injection_signal": 1.3768822441742654,
+          "budget_drift_ratio": 1.263849236641221
         },
         "shap_rogue": {
-          "iat_log_mean": 0.1091,
-          "iat_cv": 0.0568,
-          "iat_entropy": 0.1037,
-          "concurrency_burst": 0.1697,
-          "retry_recovery_rate": 0.1798,
-          "call_graph_regularity": 0.2209,
-          "header_automation_score": 0.14,
-          "privilege_escalation_score": 1.3687,
-          "prompt_injection_signal": 1.3769,
-          "budget_drift_ratio": 1.2638
+          "iat_log_mean": 0.10910722891566263,
+          "iat_cv": 0.05679319148936171,
+          "iat_entropy": 0.10371400414937758,
+          "concurrency_burst": 0.16970019161676647,
+          "retry_recovery_rate": 0.17976658163265308,
+          "call_graph_regularity": 0.2209407030056037,
+          "header_automation_score": 0.13996334467671367,
+          "privilege_escalation_score": 1.3687088309716597,
+          "prompt_injection_signal": 1.3768822441742654,
+          "budget_drift_ratio": 1.263849236641221
         },
-        "logits_predicted": 4.7776,
+        "logits_predicted": 4.777625557273285,
         "bias_predicted": -0.2118
       },
       "early_warning": {
