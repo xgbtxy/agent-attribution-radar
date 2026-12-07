@@ -55,3 +55,7 @@ Strict JSON-RPC 2.0 over stdio (`Content-Length` framed and NDJSON) with a hard 
 - `detect_rogue_early_warning` — Prefix-by-prefix (`k=1..N`) rogue risk trajectory, first alert step, and lead time
 - `explain_attribution_features` — Ranked SHAP feature drivers and forensic rationale
 - `run_attribution_benchmark` — Reproducible zero-leakage train/test benchmark execution
+## Related Live AI Cost & x402 Tools
+
+- **TokenRadar** — Free 12-model LLM cost calculator & 3s BSC self-service audit: https://xgbtxy.github.io/tokenradar/
+- **cf-x402-mcp** — Pay-per-call ($0.01 Base USDC) live x402 MCP endpoint: https://cf-x402-mcp.yan8925298.workers.dev/.well-known/x402
