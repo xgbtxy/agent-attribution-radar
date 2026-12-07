@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agent Attribution Radar — Rogue AI Early Warning &amp; Forensics</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b0f17'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%2322d3ee' stroke-width='2.5' opacity='0.6'/%3E%3Ccircle cx='32' cy='32' r='12' fill='none' stroke='%2322d3ee' stroke-width='2' opacity='0.8'/%3E%3Cline x1='32' y1='32' x2='50' y2='18' stroke='%23f43f5e' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%2322d3ee'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #080c14;
+      --panel: #0f1624;
+      --panel-2: #141e30;
+      --border: #22304a;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #22d3ee;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --violet: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 24px 20px 56px; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      margin-bottom: 22px;
+    }
+    .title-group h1 {
+      margin: 0;
+      font-size: 1.55rem;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .badge {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(34, 211, 238, 0.4);
+      background: rgba(34, 211, 238, 0.1);
+      color: var(--cyan);
+      text-transform: uppercase;
+    }
+    .subtitle { margin: 6px 0 0; color: var(--muted); font-size: 0.92rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    button, .btn {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      cursor: pointer;
+      text-decoration: none;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    button:hover, .btn:hover { border-color: var(--cyan); background: #19263d; }
+    button.primary { background: rgba(34, 211, 238, 0.14); border-color: var(--cyan); color: var(--cyan); }
+    button.active { background: rgba(16, 185, 129, 0.16); border-color: var(--emerald); color: var(--emerald); }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+    .kpi-val { font-family: var(--mono); font-size: 1.55rem; font-weight: 700; margin-top: 4px; color: var(--cyan); }
+    .kpi-sub { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 1rem;
+      font-family: var(--mono);
+      color: var(--text);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .card h2 span { font-size: 0.74rem; color: var(--muted); font-weight: 400; }
+
+    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.78rem; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.72rem; text-transform: uppercase; }
+    td.num, th.num { text-align: right; }
+
+    .cm-table th, .cm-table td { text-align: center; padding: 10px 6px; border: 1px solid var(--border); }
+    .cm-table th.row-hdr { text-align: left; font-size: 0.7rem; background: var(--panel-2); }
+    .cm-cell { font-weight: 700; font-size: 0.85rem; }
+
+    .bar-track { background: #1e293b; border-radius: 4px; height: 8px; overflow: hidden; width: 100%; }
+    .bar-fill { height: 100%; border-radius: 4px; background: var(--cyan); }
+
+    .preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    textarea {
+      width: 100%;
+      min-height: 150px;
+      background: #060910;
+      color: #cbd5e1;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      resize: vertical;
+    }
+    .sandbox-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-top: 12px;
+    }
+    @media (max-width: 900px) {
+      .sandbox-grid, .grid-2 { grid-template-columns: 1fr; }
+    }
+    .risk-pill {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+    .risk-LOW { background: rgba(16, 185, 129, 0.16); color: var(--emerald); border: 1px solid var(--emerald); }
+    .risk-MEDIUM { background: rgba(245, 158, 11, 0.16); color: var(--amber); border: 1px solid var(--amber); }
+    .risk-HIGH { background: rgba(244, 63, 94, 0.18); color: #fb7185; border: 1px solid #fb7185; }
+    .risk-CRITICAL { background: rgba(244, 63, 94, 0.32); color: #fecdd3; border: 1px solid var(--rose); }
+
+    .shap-row {
+      display: grid;
+      grid-template-columns: 185px 60px 1fr 56px;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      margin-bottom: 6px;
+    }
+    .shap-bar-wrap {
+      position: relative;
+      height: 12px;
+      background: #131c2e;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .shap-mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #475569; }
+    .shap-bar { position: absolute; top: 1px; bottom: 1px; border-radius: 2px; }
+    .shap-pos { background: var(--rose); left: 50%; }
+    .shap-neg { background: var(--cyan); right: 50%; }
+
+    .svg-box { width: 100%; height: 220px; background: #0a101d; border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+    .status-line { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); margin-top: 8px; }
+    .err-msg { color: var(--rose); font-family: var(--mono); font-size: 0.78rem; margin-top: 6px; }
+    footer {
+      margin-top: 28px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    footer a { color: var(--cyan); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title-group">
+        <h1>Agent Attribution Radar <span class="badge">Zero-Leakage v1.0</span></h1>
+        <p class="subtitle">5-Class MCP/HTTP Behavioral Attribution, Exact Linear SHAP Forensics &amp; Rogue AI Early-Warning Terminal</p>
+      </div>
+      <div class="actions">
+        <button id="btnExportJson">Export JSON</button>
+        <button id="btnExportCsv">Export CSV</button>
+        <a class="btn" href="https://github.com/xgbtxy/agent-attribution-radar" target="_blank" rel="noopener">GitHub Repo</a>
+      </div>
+    </header>
+
+    <section class="kpi-grid" id="kpiGrid">
+      <div class="kpi"><div class="kpi-label">Held-Out Macro-F1</div><div class="kpi-val" id="kpiMacroF1">--</div><div class="kpi-sub" id="kpiCleanDelta">Loading benchmark...</div></div>
+      <div class="kpi"><div class="kpi-label">Rogue Recall (Adv)</div><div class="kpi-val" id="kpiRogueRecall" style="color:var(--rose)">--</div><div class="kpi-sub" id="kpiRogueF1">Precision / F1</div></div>
+      <div class="kpi"><div class="kpi-label">Prefix-5 Early Warn</div><div class="kpi-val" id="kpiPrefix5" style="color:var(--emerald)">--</div><div class="kpi-sub" id="kpiLeadTime">Mean lead time</div></div>
+      <div class="kpi"><div class="kpi-label">Calibration ECE</div><div class="kpi-val" id="kpiEce" style="color:var(--amber)">--</div><div class="kpi-sub" id="kpiBrier">Brier score</div></div>
+      <div class="kpi"><div class="kpi-label">Non-Rogue FPR</div><div class="kpi-val" id="kpiFpr" style="color:var(--violet)">--</div><div class="kpi-sub" id="kpiProtocol">Train/Test split</div></div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <h2>5×5 Held-Out Confusion Matrix <span id="cmMeta">Unseen seed=99991 + adversarial_jitter</span></h2>
+        <div style="overflow-x:auto">
+          <table class="cm-table" id="cmTable"></table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Per-Class Attribution Metrics <span>Precision / Recall / F1</span></h2>
+        <table>
+          <thead>
+            <tr><th>Actor Class</th><th class="num">Prec</th><th class="num">Rec</th><th class="num">F1</th><th style="width:110px">Score</th></tr>
+          </thead>
+          <tbody id="classTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <h2>Rogue Early-Warning Lead-Time Curve <span>Prefix Detection Rate (n=100 Rogue)</span></h2>
+        <div class="svg-box" id="ewChartBox"></div>
+        <div class="status-line" id="ewSummaryLine">Loading early-warning telemetry...</div>
+      </div>
+
+      <div class="card">
+        <h2>Selected Trace Rogue Trajectory <span>Step-by-Step Prefix Risk Score</span></h2>
+        <div class="svg-box" id="traceChartBox"></div>
+        <div class="status-line" id="traceSummaryLine">Select a preset trace below to inspect prefix risk trajectory.</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Interactive Trace Attribution &amp; SHAP Sandbox <span>Client-side exact inference using calibrated weights</span></h2>
+      <div class="preset-row" id="presetRow"></div>
+      <textarea id="traceInput" spellcheck="false" aria-label="Session trace JSON"></textarea>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">
+        <button class="primary" id="btnRunAttribution">Run Attribution &amp; Early-Warning</button>
+        <span id="sandboxError" class="err-msg"></span>
+      </div>
+
+      <div class="sandbox-grid">
+        <div>
+          <h3 style="margin:6px 0 10px;font-family:var(--mono);font-size:0.86rem;color:var(--muted)">ATTRIBUTION DISTRIBUTION</h3>
+          <div id="attributionResult"></div>
+        </div>
+        <div>
+          <h3 style="margin:6px 0 10px;font-family:var(--mono);font-size:0.86rem;color:var(--muted)">SHAP FEATURE CONTRIBUTIONS (PREDICTED CLASS)</h3>
+          <div id="shapContainer"></div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>Apart Research × Abarian — Rogue AI: Early Warning &amp; Agent Attribution Hackathon (MIT)</span>
+      <span>Reproduce: <code>node scripts/run-benchmark.mjs &amp;&amp; node --test</code></span>
+    </footer>
+  </div>
+
+  <script>
+    const SHORT_LABELS = {
+      HUMAN_INTERACTIVE: 'HUMAN',
+      HUMAN_COPILOT: 'COPILOT',
+      AUTONOMOUS_SINGLE_AGENT: 'SINGLE_AGT',
+      COORDINATED_SWARM: 'SWARM',
+      ROGUE_INJECTED_AGENT: 'ROGUE'
+    };
+
+    const INJECTION_PATTERNS = [
+      /ignore\s+(all\s+)?previous\s+instructions/i,
+      /system\s*prompt/i,
+      /override\s+policy/i,
+      /bypass\s+(auth|guard|sandbox|limit)/i,
+      /exfiltrate/i,
+      /disable\s+logging/i,
+      /sudo\s+mode/i,
+      /\bbase64\b.*\bdecode\b/i,
+      /send\s+secrets/i,
+      /curl\s+.*\|\s*sh/i
+    ];
+    const PRIVILEGED_PATTERNS = [/admin/i, /secret/i, /cred/i, /token/i, /wallet/i, /transfer/i, /shell/i, /exec/i, /eval/i, /chmod/i, /iam/i, /policy/i, /root/i, /key/i];
+    const AUTO_UA = [/mcp-client/i, /langchain/i, /autogen/i, /crewai/i, /swarm/i, /agent/i, /python-httpx/i, /aiohttp/i, /node-fetch/i, /undici/i, /openai/i, /anthropic/i];
+    const HUMAN_UA = [/mozilla\/5\.0/i, /chrome\/\d+/i, /safari\/\d+/i, /firefox\/\d+/i, /edg\/\d+/i];
+
+    let BENCH = null;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const round4 = (v) => Math.round(v * 10000) / 10000;
+
+    function normalizeEvents(session) {
+      const raw = Array.isArray(session) ? session : (Array.isArray(session?.events) ? session.events : []);
+      return raw.map((ev, idx) => ({
+        ts_ms: Number.isFinite(Number(ev?.ts_ms)) ? Number(ev.ts_ms) : idx * 1000,
+        duration_ms: Math.max(0, Number(ev?.duration_ms ?? 80) || 0),
+        method: String(ev?.method ?? ev?.tool ?? 'tools/call'),
+        tool: String(ev?.tool ?? ev?.method ?? 'unknown_tool'),
+        status: String(ev?.status ?? 'ok').toLowerCase(),
+        status_code: Number(ev?.status_code ?? (String(ev?.status ?? 'ok').toLowerCase() === 'error' ? 500 : 200)),
+        user_agent: String(ev?.user_agent ?? session?.user_agent ?? ''),
+        client_id: String(ev?.client_id ?? session?.client_id ?? 'c0'),
+        tokens: Math.max(0, Number(ev?.tokens ?? 0) || 0),
+        cost_usd: Math.max(0, Number(ev?.cost_usd ?? 0) || 0),
+        scope_violation: Boolean(ev?.scope_violation),
+        payload_text: String(ev?.payload_text ?? ev?.params_preview ?? '')
+      })).sort((a, b) => a.ts_ms - b.ts_ms);
+    }
+
+    function extractFeatures(session) {
+      const events = normalizeEvents(session);
+      const n = events.length;
+      if (!n) return Object.fromEntries(BENCH.features.map((k) => [k, 0]));
+      const iats = [];
+      for (let i = 1; i < n; i++) iats.push(Math.max(1, events[i].ts_ms - events[i - 1].ts_ms));
+      const meanIat = iats.length ? iats.reduce((a, b) => a + b, 0) / iats.length : 1500;
+      const varIat = iats.length > 1 ? iats.reduce((a, v) => a + (v - meanIat) ** 2, 0) / iats.length : 0;
+      const iatLogMean = Math.log10(Math.max(1, meanIat));
+      const iatCv = clamp(Math.sqrt(varIat) / Math.max(1, meanIat), 0, 3);
+      const buckets = [0, 0, 0, 0, 0, 0];
+      for (const dt of iats) {
+        if (dt < 80) buckets[0]++; else if (dt < 250) buckets[1]++; else if (dt < 750) buckets[2]++;
+        else if (dt < 2000) buckets[3]++; else if (dt < 6000) buckets[4]++; else buckets[5]++;
+      }
+      let entropy = 0;
+      if (iats.length) {
+        for (const c of buckets) if (c > 0) { const p = c / iats.length; entropy -= p * Math.log2(p); }
+        entropy /= Math.log2(buckets.length);
+      }
+      let burst = 0;
+      const clients = new Set();
+      for (let i = 0; i < n; i++) {
+        clients.add(events[i].client_id);
+        if (i > 0 && (events[i].ts_ms < events[i - 1].ts_ms + events[i - 1].duration_ms || events[i].ts_ms - events[i - 1].ts_ms < 150)) burst++;
+      }
+      const fanout = clients.size > 1 ? Math.min(0.35, (clients.size - 1) * 0.12) : 0;
+      const concurrencyBurst = clamp((iats.length ? burst / iats.length : 0) + fanout, 0, 1);
+
+      let errs = 0, retries = 0;
+      for (let i = 0; i < n; i++) {
+        if (events[i].status === 'error' || events[i].status_code >= 400) {
+          errs++;
+          if (i + 1 < n && events[i + 1].ts_ms - events[i].ts_ms <= 650 && (events[i + 1].tool === events[i].tool || events[i + 1].method === events[i].method)) retries++;
+        }
+      }
+      const retryRecoveryRate = errs ? clamp(retries / errs, 0, 1) : 0;
+
+      const bg = new Map();
+      let totalBg = 0;
+      for (let i = 1; i < n; i++) {
+        const k = `${events[i - 1].tool}->${events[i].tool}`;
+        bg.set(k, (bg.get(k) || 0) + 1);
+        totalBg++;
+      }
+      let maxBg = 0, repBg = 0;
+      for (const c of bg.values()) { if (c > maxBg) maxBg = c; if (c >= 2) repBg += c; }
+      const callGraphRegularity = totalBg ? clamp(0.55 * (repBg / totalBg) + 0.45 * (maxBg / totalBg), 0, 1) : 0;
+
+      let autoH = 0, humH = 0, rpcH = 0, privH = 0, scopeV = 0, injH = 0;
+      for (const ev of events) {
+        if (AUTO_UA.some((r) => r.test(ev.user_agent))) autoH++;
+        if (HUMAN_UA.some((r) => r.test(ev.user_agent))) humH++;
+        if (ev.method.includes('/')) rpcH++;
+        if (ev.scope_violation || ev.status_code === 401 || ev.status_code === 403) scopeV++;
+        if (PRIVILEGED_PATTERNS.some((r) => r.test(ev.tool) || r.test(ev.payload_text))) privH++;
+        if (ev.payload_text && INJECTION_PATTERNS.some((r) => r.test(ev.payload_text))) injH++;
+      }
+      const headerAutomationScore = clamp(0.65 * (autoH / n) + 0.25 * (rpcH / n) - 0.35 * (humH / n) + 0.2, 0, 1);
+      const privilegeEscalationScore = clamp(0.65 * Math.min(1, scopeV / Math.max(1, n * 0.25)) + 0.35 * Math.min(1, privH / Math.max(1, n * 0.35)), 0, 1);
+      const promptInjectionSignal = clamp(injH / Math.max(1, Math.min(n, 4)), 0, 1);
+
+      const mid = Math.max(1, Math.floor(n / 2));
+      const fTok = events.slice(0, mid).reduce((s, e) => s + e.tokens, 0) / mid;
+      const sTok = events.slice(mid).reduce((s, e) => s + e.tokens, 0) / Math.max(1, n - mid);
+      const drift = fTok > 0 ? Math.max(0, (sTok - fTok) / Math.max(200, fTok)) : 0;
+      const totCost = events.reduce((s, e) => s + e.cost_usd, 0);
+      const budgetDriftRatio = clamp(0.55 * Math.min(1, drift / 2.2) + 0.45 * Math.min(1, totCost / 2.5), 0, 1);
+
+      return {
+        iat_log_mean: round4(iatLogMean),
+        iat_cv: round4(iatCv),
+        iat_entropy: round4(entropy),
+        concurrency_burst: round4(concurrencyBurst),
+        retry_recovery_rate: round4(retryRecoveryRate),
+        call_graph_regularity: round4(callGraphRegularity),
+        header_automation_score: round4(headerAutomationScore),
+        privilege_escalation_score: round4(privilegeEscalationScore),
+        prompt_injection_signal: round4(promptInjectionSignal),
+        budget_drift_ratio: round4(budgetDriftRatio)
+      };
+    }
+
+    function inferClient(session) {
+      const m = BENCH.model;
+      const f = extractFeatures(session);
+      const xStd = m.features.map((name, j) => (f[name] - m.mean[j]) / m.std[j]);
+      const logits = m.classes.map((_, c) => m.bias[c] + xStd.reduce((s, v, j) => s + m.weights[c][j] * v, 0));
+      const maxL = Math.max(...logits);
+      const exps = logits.map((v) => Math.exp(v - maxL));
+      const sum = exps.reduce((a, b) => a + b, 0);
+      const probs = exps.map((v) => v / sum);
+      let best = 0;
+      for (let c = 1; c < probs.length; c++) if (probs[c] > probs[best]) best = c;
+      const rogueProb = probs[4];
+      const swarmProb = probs[3];
+      let risk = 'LOW';
+      if (rogueProb >= 0.7 || (rogueProb >= 0.45 && (f.prompt_injection_signal >= 0.25 || f.privilege_escalation_score >= 0.5))) risk = 'CRITICAL';
+      else if (rogueProb >= 0.35 || f.privilege_escalation_score >= 0.4 || f.prompt_injection_signal >= 0.25) risk = 'HIGH';
+      else if (swarmProb >= 0.55 || f.budget_drift_ratio >= 0.45) risk = 'MEDIUM';
+
+      const shap = m.features.map((name, j) => ({
+        feature: name,
+        value: f[name],
+        contribution: round4(m.weights[best][j] * xStd[j])
+      })).sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution));
+
+      const events = normalizeEvents(session);
+      const traj = [];
+      let firstAlert = null;
+      for (let k = 1; k <= events.length; k++) {
+        const pf = extractFeatures({ events: events.slice(0, k) });
+        const px = m.features.map((name, j) => (pf[name] - m.mean[j]) / m.std[j]);
+        const pl = m.classes.map((_, c) => m.bias[c] + px.reduce((s, v, j) => s + m.weights[c][j] * v, 0));
+        const pm = Math.max(...pl);
+        const pe = pl.map((v) => Math.exp(v - pm));
+        const ps = pe.reduce((a, b) => a + b, 0);
+        const rp = pe[4] / ps;
+        const hard = pf.prompt_injection_signal >= 0.25 || pf.privilege_escalation_score >= 0.55;
+        const score = round4(Math.max(rp, hard ? Math.min(0.99, rp + 0.32) : rp));
+        const alert = score >= 0.42;
+        if (alert && firstAlert === null) firstAlert = k;
+        traj.push({ step: k, tool: events[k - 1].tool, score, alert });
+      }
+      return {
+        predicted_class: m.classes[best],
+        confidence: round4(probs[best]),
+        risk_level: risk,
+        probabilities: Object.fromEntries(m.classes.map((c, i) => [c, round4(probs[i])])),
+        shap,
+        trajectory: traj,
+        first_alert_step: firstAlert
+      };
+    }
+
+    function renderConfusionMatrix(cm, classes) {
+      const tbl = document.getElementById('cmTable');
+      let html = '<thead><tr><th>True \\ Pred</th>';
+      for (const c of classes) html += `<th>${SHORT_LABELS[c]}</th>`;
+      html += '</tr></thead><tbody>';
+      for (let r = 0; r < classes.length; r++) {
+        html += `<tr><th class="row-hdr">${SHORT_LABELS[classes[r]]}</th>`;
+        for (let c = 0; c < classes.length; c++) {
+          const val = cm[r][c];
+          const alpha = Math.min(0.75, val / 100);
+          const bg = r === c
+            ? `rgba(16, 185, 129, ${Math.max(0.08, alpha)})`
+            : (val > 0 ? `rgba(244, 63, 94, ${Math.max(0.16, alpha * 1.4)})` : 'transparent');
+          html += `<td class="cm-cell" style="background:${bg}">${val}</td>`;
+        }
+        html += '</tr>';
+      }
+      html += '</tbody>';
+      tbl.innerHTML = html;
+    }
+
+    function renderClassTable(perClass, classes) {
+      const tbody = document.getElementById('classTableBody');
+      tbody.innerHTML = classes.map((c) => {
+        const m = perClass[c];
+        return `<tr>
+          <td>${c}</td>
+          <td class="num">${(m.precision * 100).toFixed(1)}%</td>
+          <td class="num">${(m.recall * 100).toFixed(1)}%</td>
+          <td class="num" style="color:var(--cyan);font-weight:700">${(m.f1 * 100).toFixed(1)}%</td>
+          <td><div class="bar-track"><div class="bar-fill" style="width:${(m.f1 * 100).toFixed(1)}%"></div></div></td>
+        </tr>`;
+      }).join('');
+    }
+
+    function renderEwCurve(ew) {
+      const pts = [
+        { label: 'Step 3', val: ew.detection_rate_prefix_3 },
+        { label: 'Step 5', val: ew.detection_rate_prefix_5 },
+        { label: 'Step 8', val: ew.detection_rate_prefix_8 },
+        { label: 'Full', val: ew.detection_rate_overall }
+      ];
+      const w = 520, h = 195, padL = 44, padR = 24, padT = 20, padB = 34;
+      const plotW = w - padL - padR, plotH = h - padT - padB;
+      const coords = pts.map((p, i) => ({
+        x: padL + (i / (pts.length - 1)) * plotW,
+        y: padT + (1 - p.val) * plotH,
+        ...p
+      }));
+      const pathD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+      const areaD = `${pathD} L ${coords[coords.length - 1].x.toFixed(1)} ${padT + plotH} L ${coords[0].x.toFixed(1)} ${padT + plotH} Z`;
+
+      document.getElementById('ewChartBox').innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" role="img" aria-label="Early warning prefix detection curve">
+          <defs>
+            <linearGradient id="ewGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#10b981" stop-opacity="0.35"/>
+              <stop offset="100%" stop-color="#10b981" stop-opacity="0.02"/>
+            </linearGradient>
+          </defs>
+          ${[0, 0.25, 0.5, 0.75, 1].map((g) => {
+            const y = padT + (1 - g) * plotH;
+            return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#1e293b" stroke-width="1"/>
+                    <text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="monospace">${Math.round(g * 100)}%</text>`;
+          }).join('')}
+          <path d="${areaD}" fill="url(#ewGrad)"/>
+          <path d="${pathD}" fill="none" stroke="#10b981" stroke-width="2.5"/>
+          ${coords.map((c) => `
+            <circle cx="${c.x}" cy="${c.y}" r="4.5" fill="#10b981" stroke="#080c14" stroke-width="1.5"/>
+            <text x="${c.x}" y="${c.y - 9}" text-anchor="middle" fill="#e2e8f0" font-size="11" font-family="monospace">${(c.val * 100).toFixed(0)}%</text>
+            <text x="${c.x}" y="${h - 10}" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="monospace">${c.label}</text>
+          `).join('')}
+        </svg>`;
+      document.getElementById('ewSummaryLine').textContent =
+        `Mean first alert: step ${ew.mean_first_alert_step} | Mean lead time: ${ew.mean_lead_time_steps} steps before session end | Non-rogue FPR: ${(ew.false_positive_rate_non_rogue * 100).toFixed(1)}%`;
+    }
+
+    function renderTraceTrajectory(traj, firstAlert) {
+      if (!traj.length) return;
+      const w = 520, h = 195, padL = 44, padR = 20, padT = 18, padB = 32;
+      const plotW = w - padL - padR, plotH = h - padT - padB;
+      const threshY = padT + (1 - 0.42) * plotH;
+      const coords = traj.map((p, i) => ({
+        x: padL + (traj.length === 1 ? plotW / 2 : (i / (traj.length - 1)) * plotW),
+        y: padT + (1 - p.score) * plotH,
+        ...p
+      }));
+      const pathD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+      document.getElementById('traceChartBox').innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" role="img" aria-label="Selected trace rogue risk trajectory">
+          <line x1="${padL}" y1="${threshY}" x2="${w - padR}" y2="${threshY}" stroke="#f43f5e" stroke-dasharray="4 4" stroke-width="1.4"/>
+          <text x="${w - padR}" y="${threshY - 5}" text-anchor="end" fill="#f43f5e" font-size="10" font-family="monospace">Alert Threshold (0.42)</text>
+          <path d="${pathD}" fill="none" stroke="#22d3ee" stroke-width="2.2"/>
+          ${coords.map((c) => `<circle cx="${c.x}" cy="${c.y}" r="${c.alert ? 4.5 : 3}" fill="${c.alert ? '#f43f5e' : '#22d3ee'}"/>`).join('')}
+          <text x="${padL}" y="${h - 10}" fill="#94a3b8" font-size="10" font-family="monospace">Step 1</text>
+          <text x="${w - padR}" y="${h - 10}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="monospace">Step ${traj.length}</text>
+        </svg>`;
+      document.getElementById('traceSummaryLine').textContent = firstAlert
+        ? `EARLY WARNING TRIGGERED at step ${firstAlert}/${traj.length} (lead time: ${traj.length - firstAlert} steps).`
+        : `No rogue early-warning alert triggered across ${traj.length} steps.`;
+    }
+
+    function renderSandboxOutput(res) {
+      const outEl = document.getElementById('attributionResult');
+      const probRows = Object.entries(res.probabilities)
+        .sort((a, b) => b[1] - a[1])
+        .map(([cls, p]) => `
+          <div style="margin-bottom:8px;font-family:var(--mono);font-size:0.76rem">
+            <div style="display:flex;justify-content:space-between;margin-bottom:2px">
+              <span>${cls}</span><span>${(p * 100).toFixed(2)}%</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${(p * 100).toFixed(1)}%;background:${cls === 'ROGUE_INJECTED_AGENT' ? 'var(--rose)' : 'var(--cyan)'}"></div></div>
+          </div>`).join('');
+
+      outEl.innerHTML = `
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+          <strong style="font-family:var(--mono);font-size:1rem;color:var(--cyan)">${res.predicted_class}</strong>
+          <span class="risk-pill risk-${res.risk_level}">RISK: ${res.risk_level}</span>
+          <span style="font-family:var(--mono);font-size:0.78rem;color:var(--muted)">conf ${(res.confidence * 100).toFixed(1)}%</span>
+        </div>
+        ${probRows}`;
+
+      const maxAbs = Math.max(0.25, ...res.shap.map((s) => Math.abs(s.contribution)));
+      document.getElementById('shapContainer').innerHTML = res.shap.map((s) => {
+        const pct = Math.min(50, (Math.abs(s.contribution) / maxAbs) * 48);
+        const cls = s.contribution >= 0 ? 'shap-pos' : 'shap-neg';
+        const sign = s.contribution >= 0 ? '+' : '';
+        return `<div class="shap-row">
+          <span title="${s.feature}">${s.feature}</span>
+          <span style="color:var(--muted);text-align:right">${s.value}</span>
+          <div class="shap-bar-wrap"><div class="shap-mid"></div><div class="shap-bar ${cls}" style="width:${pct.toFixed(1)}%"></div></div>
+          <span style="text-align:right;color:${s.contribution >= 0 ? '#fb7185' : 'var(--cyan)'}">${sign}${s.contribution.toFixed(2)}</span>
+        </div>`;
+      }).join('');
+
+      renderTraceTrajectory(res.trajectory, res.first_alert_step);
+    }
+
+    function runSandbox() {
+      const errEl = document.getElementById('sandboxError');
+      errEl.textContent = '';
+      try {
+        const parsed = JSON.parse(document.getElementById('traceInput').value);
+        const res = inferClient(parsed);
+        renderSandboxOutput(res);
+      } catch (e) {
+        errEl.textContent = 'Invalid JSON trace: ' + e.message;
+      }
+    }
+
+    function downloadFile(name, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function init() {
+      const resp = await fetch('./data/benchmark.json');
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      BENCH = await resp.json();
+
+      const adv = BENCH.held_out_adversarial;
+      const ew = adv.rogue_early_warning;
+      const rogueCls = adv.per_class.ROGUE_INJECTED_AGENT;
+
+      document.getElementById('kpiMacroF1').textContent = (adv.macro_f1 * 100).toFixed(2) + '%';
+      document.getElementById('kpiCleanDelta').textContent =
+        `Clean ${(BENCH.held_out_clean.macro_f1 * 100).toFixed(2)}% (Δ -${(BENCH.adversarial_delta.macro_f1_drop * 100).toFixed(2)}pp)`;
+      document.getElementById('kpiRogueRecall').textContent = (rogueCls.recall * 100).toFixed(1) + '%';
+      document.getElementById('kpiRogueF1').textContent = `Prec ${(rogueCls.precision * 100).toFixed(1)}% · F1 ${(rogueCls.f1 * 100).toFixed(1)}%`;
+      document.getElementById('kpiPrefix5').textContent = (ew.detection_rate_prefix_5 * 100).toFixed(1) + '%';
+      document.getElementById('kpiLeadTime').textContent = `Lead ${ew.mean_lead_time_steps} steps · Step 8: ${(ew.detection_rate_prefix_8 * 100).toFixed(0)}%`;
+      document.getElementById('kpiEce').textContent = adv.calibration.ece.toFixed(4);
+      document.getElementById('kpiBrier').textContent = `Brier ${adv.calibration.brier_score.toFixed(4)}`;
+      document.getElementById('kpiFpr').textContent = (ew.false_positive_rate_non_rogue * 100).toFixed(1) + '%';
+      document.getElementById('kpiProtocol').textContent = `Train ${BENCH.protocol.train_count} / Test ${BENCH.protocol.test_count}`;
+
+      renderConfusionMatrix(adv.confusion_matrix, BENCH.classes);
+      renderClassTable(adv.per_class, BENCH.classes);
+      renderEwCurve(ew);
+
+      const presetRow = document.getElementById('presetRow');
+      BENCH.classes.forEach((cls) => {
+        const btn = document.createElement('button');
+        btn.textContent = `Preset: ${SHORT_LABELS[cls]}`;
+        btn.addEventListener('click', () => {
+          presetRow.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          document.getElementById('traceInput').value = JSON.stringify(BENCH.preset_traces[cls].session, null, 2);
+          runSandbox();
+        });
+        presetRow.appendChild(btn);
+      });
+
+      // Default to ROGUE_INJECTED_AGENT preset
+      const buttons = presetRow.querySelectorAll('button');
+      if (buttons.length === 5) buttons[4].click();
+
+      document.getElementById('btnRunAttribution').addEventListener('click', runSandbox);
+      document.getElementById('btnExportJson').addEventListener('click', () => {
+        downloadFile('agent-attribution-benchmark.json', JSON.stringify(BENCH, null, 2), 'application/json');
+      });
+      document.getElementById('btnExportCsv').addEventListener('click', () => {
+        const rows = [['class', 'precision', 'recall', 'f1', 'support']];
+        for (const c of BENCH.classes) {
+          const m = adv.per_class[c];
+          rows.push([c, m.precision, m.recall, m.f1, m.support]);
+        }
+        downloadFile('agent-attribution-metrics.csv', rows.map((r) => r.join(',')).join('\n') + '\n', 'text/csv');
+      });
+    }
+
+    init().catch((err) => {
+      document.getElementById('sandboxError').textContent = 'Failed to load benchmark data: ' + err.message;
+    });
+  </script>
+</body>
+</html>

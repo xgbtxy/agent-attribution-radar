@@ -1,0 +1,33 @@
+{
+  "name": "agent-attribution-radar",
+  "version": "1.0.0",
+  "description": "Zero-dependency 5-class behavioral attribution and early-warning detector for rogue AI agents over MCP JSON-RPC and HTTP telemetry.",
+  "type": "module",
+  "license": "MIT",
+  "author": "xgbtxy",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xgbtxy/agent-attribution-radar.git"
+  },
+  "homepage": "https://xgbtxy.github.io/agent-attribution-radar/",
+  "bin": {
+    "agent-attribution-radar-mcp": "./bin/mcp-server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "benchmark": "node scripts/run-benchmark.mjs",
+    "test": "node --test tests/attribution.test.mjs",
+    "mcp": "node bin/mcp-server.mjs"
+  },
+  "keywords": [
+    "ai-safety",
+    "agent-attribution",
+    "early-warning",
+    "rogue-ai",
+    "mcp",
+    "telemetry",
+    "explainable-ai"
+  ]
+}

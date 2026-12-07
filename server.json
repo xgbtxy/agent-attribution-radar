@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.xgbtxy/agent-attribution-radar",
+  "description": "5-class AI agent behavioral attribution, SHAP feature forensics, and rogue early-warning MCP server",
+  "repository": {
+    "url": "https://github.com/xgbtxy/agent-attribution-radar",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "agent-attribution-radar",
+      "version": "1.0.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
