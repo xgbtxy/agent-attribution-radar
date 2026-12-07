@@ -10,6 +10,7 @@
 ## Links
 - **GitHub Repository (MIT):** https://github.com/xgbtxy/agent-attribution-radar
 - **Live Interactive Research Terminal (GitHub Pages):** https://xgbtxy.github.io/agent-attribution-radar/
+- **Official MCP Registry (Live JSON):** https://registry.modelcontextprotocol.io/v0.1/servers?search=agent-attribution-radar
 - **2-Page Research Report:** https://github.com/xgbtxy/agent-attribution-radar/blob/main/RESEARCH_REPORT.md
 - **Benchmark Artifact (JSON):** https://xgbtxy.github.io/agent-attribution-radar/data/benchmark.json
 

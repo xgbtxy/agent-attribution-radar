@@ -1,0 +1,55 @@
+{
+  "manifest_version": "0.2",
+  "name": "agent-attribution-radar-mcp",
+  "display_name": "Agent Attribution Radar MCP",
+  "version": "1.0.0",
+  "description": "5-class AI agent behavioral attribution, SHAP forensics & rogue early-warning MCP server.",
+  "author": {
+    "name": "xgbtxy",
+    "url": "https://github.com/xgbtxy"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xgbtxy/agent-attribution-radar"
+  },
+  "homepage": "https://xgbtxy.github.io/agent-attribution-radar/",
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "bin/mcp-server.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/bin/mcp-server.mjs"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "attribute_session_trace",
+      "description": "Classify an MCP JSON-RPC / HTTP telemetry session into 5 actor classes with probabilities, risk level, and exact linear SHAP attributions."
+    },
+    {
+      "name": "detect_rogue_early_warning",
+      "description": "Run prefix-by-prefix early-warning detection across a session trace to identify rogue or prompt-injected agent behavior before completion."
+    },
+    {
+      "name": "explain_attribution_features",
+      "description": "Return ranked SHAP-style per-feature contributions and human-readable forensic rationale for both the predicted actor class and rogue risk."
+    },
+    {
+      "name": "run_attribution_benchmark",
+      "description": "Execute the reproducible zero-leakage Train vs Unseen Held-Out Adversarial Test attribution benchmark and return Macro-F1, ECE, and lead-time metrics."
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  }
+}

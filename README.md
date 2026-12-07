@@ -5,6 +5,7 @@
 Built for the **Rogue AI: Early Warning & Agent Attribution Hackathon** (Apart Research × Abarian, Dec 2026).
 
 - **Live Research Terminal**: https://xgbtxy.github.io/agent-attribution-radar/
+- **Official MCP Registry**: https://registry.modelcontextprotocol.io/v0.1/servers?search=agent-attribution-radar
 - **Research Paper (2-page concise report)**: [RESEARCH_REPORT.md](RESEARCH_REPORT.md)
 - **Submission Packet**: [SUBMIT_PACKET.md](SUBMIT_PACKET.md)
 - **License**: MIT · **Runtime**: Node.js >= 20 ESM (0 external npm dependencies)
